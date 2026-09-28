@@ -26,6 +26,7 @@
   --shadow-card-lg: 0 8px 24px -6px rgb(15 23 42 / 0.12), 0 4px 8px -4px rgb(15 23 42 / 0.06);
   --shadow-glow: 0 8px 28px -6px rgb(79 70 229 / 0.45);
   --shadow-glow-sm: 0 4px 14px -4px rgb(79 70 229 / 0.35);
+  --shadow-caution: 0 6px 18px -6px rgb(180 83 9 / 0.45);
   --shadow-float: 0 20px 40px -12px rgb(79 70 229 / 0.25);
 
   /* 动画 */
@@ -127,6 +128,13 @@ body {
            bg-gradient-to-r from-primary-600 via-primary-500 to-accent-500 bg-[length:150%_100%] bg-left
            shadow-glow-sm transition-all duration-300 hover:bg-right hover:shadow-glow hover:-translate-y-px
            active:translate-y-0 active:shadow-glow-sm disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:shadow-glow-sm disabled:hover:translate-y-0;
+  }
+  /* 带未处理项时的主行动按钮：与待处理队列同一色系，hover 加深以保住文字对比度 */
+  .btn-caution {
+    @apply relative inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold text-white
+           bg-amber-700 shadow-caution transition-all duration-300
+           hover:bg-amber-800 hover:-translate-y-px
+           active:translate-y-0 active:shadow-caution disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0;
   }
   .text-gradient {
     @apply bg-gradient-to-r from-primary-600 via-accent-500 to-flare-500 bg-clip-text text-transparent;

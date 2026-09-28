@@ -616,6 +616,7 @@ fn payment_source_label(source: &PaymentSource) -> &str {
     match source {
         PaymentSource::Wechat => "微信",
         PaymentSource::Alipay => "支付宝",
+        PaymentSource::Manual => "手动补录",
     }
 }
 
@@ -924,5 +925,6 @@ mod tests {
     fn test_payment_source_label() {
         assert_eq!(payment_source_label(&PaymentSource::Wechat), "微信");
         assert_eq!(payment_source_label(&PaymentSource::Alipay), "支付宝");
+        assert_eq!(payment_source_label(&PaymentSource::Manual), "手动补录");
     }
 }

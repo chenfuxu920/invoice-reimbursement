@@ -140,6 +140,50 @@ describe('matchStore 手动匹配抢占已用支付', () => {
     expect(store.unmatchedInvoices).toHaveLength(0)
   })
 
+  it('deleteInvoice 删已匹配发票：发票消失、支付回到未匹配（不留在 matches）', () => {
+    const store = useMatchStore()
+    const p1 = makePayment('p1', 100)
+    const invA = makeInvoice('invA', 100)
+    store.matches = [makeMatch(invA, [p1])]
+    store.unmatchedPayments = []
+    store.unmatchedInvoices = []
+
+    store.deleteInvoice('invA')
+
+    expect(store.matches).toHaveLength(0)
+    // 关键：支付是账单事实，不能跟着发票一起消失，要还回未匹配池
+    expect(store.unmatchedPayments.map(p => p.id)).toEqual(['p1'])
+    expect(store.unmatchedInvoices).toHaveLength(0)
+  })
+
+  it('deleteInvoice 删未匹配发票：从未匹配列表移除且不产生支付', () => {
+    const store = useMatchStore()
+    const invA = makeInvoice('invA', 100)
+    store.matches = []
+    store.unmatchedPayments = [makePayment('p1', 50)]
+    store.unmatchedInvoices = [invA]
+
+    store.deleteInvoice('invA')
+
+    expect(store.unmatchedInvoices).toHaveLength(0)
+    expect(store.unmatchedPayments).toHaveLength(1)
+  })
+
+  it('deleteInvoice 与 unmatchInvoice 语义不同：前者发票消失，后者退回未匹配', () => {
+    const store = useMatchStore()
+    const invA = makeInvoice('invA', 100)
+    store.matches = [makeMatch(invA, [makePayment('p1', 100)])]
+    store.unmatchedInvoices = []
+    store.unmatchedPayments = []
+
+    store.unmatchInvoice('invA')
+    // 取消匹配是为了重配，发票必须还在
+    expect(store.unmatchedInvoices.map(i => i.id)).toEqual(['invA'])
+
+    store.deleteInvoice('invA')
+    expect(store.unmatchedInvoices).toHaveLength(0)
+  })
+
   it('removePayment 移除行程发票的支付时同步清理对应配对', () => {
     const store = useMatchStore()
     const p1 = makePayment('p1', 30)

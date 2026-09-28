@@ -15,10 +15,36 @@ pub struct TripGroup {
     pub invoice_ids: Vec<String>,
 }
 
+/// 未归入任何一趟出差的原因分类。
+/// 界面按 code 归类、按 detail 展示具体事实（城市 / 日期），二者都不臆测未知的成因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnassignedReasonCode {
+    /// 票据链没找到返程票，凑不成「出发地→目的地→出发地」的完整一趟
+    NoReturnTicket,
+    /// 指定出发城市分趟时，该票据的出发城市不是设定城市
+    OriginMismatch,
+    /// 票据既不从当前所在城市出发，也不是出发城市的出发票，链条断在这里
+    ChainBroken,
+    /// 出行 / 入住 / 开票日期不落在任何一趟的区间内
+    DateOutOfRange,
+    /// 市内交通日期命中某一趟，但打车城市不属于该趟票据链上的城市
+    CityMismatch,
+}
+
+/// 单张发票未归趟的原因。detail 为可直接展示的中文说明。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnassignedReason {
+    pub invoice_id: String,
+    pub code: UnassignedReasonCode,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SegmentResult {
     pub trips: Vec<TripGroup>,
     pub unassigned_ids: Vec<String>,
+    /// 与 unassigned_ids 同序、同长度；界面用 id 取 reason，未命中时回落到兜底文案
+    pub unassigned_reasons: Vec<UnassignedReason>,
 }
 
 #[derive(Debug, Clone)]
@@ -59,7 +85,7 @@ fn fmt(date: NaiveDate) -> String {
 
 /// 无 origin：首张票推断 origin，返程需「出发==frontier 且 到达==origin」（链式严格衔接）。
 /// 链断时链上票据进待调整，断点票据作为下一趟第 1 程。
-fn segment_auto(tickets: &[Ticket]) -> (Vec<TripGroup>, Vec<String>) {
+fn segment_auto(tickets: &[Ticket]) -> (Vec<TripGroup>, Vec<UnassignedReason>) {
     let mut trips = Vec::new();
     let mut unassigned = Vec::new();
     let mut i = 0;
@@ -98,7 +124,15 @@ fn segment_auto(tickets: &[Ticket]) -> (Vec<TripGroup>, Vec<String>) {
                 i = j + 1;
             }
             None => {
-                unassigned.extend(chain);
+                // 链走到断点仍没回到出发城市 → 本趟不成立，整链进待调整
+                let detail = format!("行程止于 {frontier}，未找到返回 {origin} 的票据");
+                for id in chain {
+                    unassigned.push(UnassignedReason {
+                        invoice_id: id,
+                        code: UnassignedReasonCode::NoReturnTicket,
+                        detail: detail.clone(),
+                    });
+                }
                 i = j;
             }
         }
@@ -107,7 +141,10 @@ fn segment_auto(tickets: &[Ticket]) -> (Vec<TripGroup>, Vec<String>) {
 }
 
 /// 带 origin：去程=从 origin 出发，返程=到达 origin（出发城市不限），链式续程。
-fn segment_with_origin(tickets: &[Ticket], origin: &str) -> (Vec<TripGroup>, Vec<String>) {
+fn segment_with_origin(
+    tickets: &[Ticket],
+    origin: &str,
+) -> (Vec<TripGroup>, Vec<UnassignedReason>) {
     let mut trips = Vec::new();
     let mut unassigned = Vec::new();
     let mut open: Option<(Vec<String>, String, NaiveDate)> = None; // (chain, frontier, start_date)
@@ -117,7 +154,11 @@ fn segment_with_origin(tickets: &[Ticket], origin: &str) -> (Vec<TripGroup>, Vec
                 if t.departure == origin {
                     open = Some((vec![t.invoice_id.clone()], t.arrival.clone(), t.travel_date));
                 } else {
-                    unassigned.push(t.invoice_id.clone());
+                    unassigned.push(UnassignedReason {
+                        invoice_id: t.invoice_id.clone(),
+                        code: UnassignedReasonCode::OriginMismatch,
+                        detail: format!("出发城市为 {}，不是设定的 {origin}", t.departure),
+                    });
                 }
             }
             Some((chain, frontier, start_date)) => {
@@ -136,18 +177,40 @@ fn segment_with_origin(tickets: &[Ticket], origin: &str) -> (Vec<TripGroup>, Vec
                     chain.push(t.invoice_id.clone());
                     frontier.clone_from(&t.arrival);
                 } else if t.departure == origin {
-                    unassigned.extend(chain.drain(..));
+                    // 上一条链还没回到出发城市就又来一张出发票：整链作废，重新起链
+                    let detail = format!("行程止于 {frontier}，未找到返回 {origin} 的票据");
+                    for id in chain.drain(..) {
+                        unassigned.push(UnassignedReason {
+                            invoice_id: id,
+                            code: UnassignedReasonCode::NoReturnTicket,
+                            detail: detail.clone(),
+                        });
+                    }
                     frontier.clone_from(&t.arrival);
                     chain.push(t.invoice_id.clone());
                     *start_date = t.travel_date;
                 } else {
-                    unassigned.push(t.invoice_id.clone());
+                    unassigned.push(UnassignedReason {
+                        invoice_id: t.invoice_id.clone(),
+                        code: UnassignedReasonCode::ChainBroken,
+                        detail: format!(
+                            "与上一程衔接不上：需从 {frontier} 出发，实际为 {}",
+                            t.departure
+                        ),
+                    });
                 }
             }
         }
     }
-    if let Some((chain, _, _)) = open {
-        unassigned.extend(chain);
+    if let Some((chain, frontier, _)) = open {
+        let detail = format!("行程止于 {frontier}，未找到返回 {origin} 的票据");
+        for id in chain {
+            unassigned.push(UnassignedReason {
+                invoice_id: id,
+                code: UnassignedReasonCode::NoReturnTicket,
+                detail: detail.clone(),
+            });
+        }
     }
     (trips, unassigned)
 }
@@ -183,6 +246,11 @@ fn candidate_dates(inv: &Invoice) -> Vec<NaiveDate> {
             .toll_travel_time
             .map(|t| vec![t.date()])
             .unwrap_or_else(|| vec![inv.date]),
+        // 退票费：备注里若注明了原航班日期，按出行日期归趟——退票打款日往往不是飞行日
+        InvoiceCategory::TicketChange => inv
+            .travel_date
+            .map(|d| vec![d])
+            .unwrap_or_else(|| vec![inv.date]),
         _ => vec![inv.date],
     }
 }
@@ -208,6 +276,35 @@ fn city_matches_trip(inv: &Invoice, trip_cities: &HashSet<String>) -> bool {
         .any(|c| haystacks.iter().any(|h| h.contains(c.as_str())))
 }
 
+/// 非票据发票未归趟时的日期说明：写清发票自身的日期事实与落空原因。
+/// 完全没有趟次时说明"还没有可归入的趟"，避免"不在任何区间内"在零区间时读作空话。
+fn date_range_detail(inv: &Invoice, dates: &[NaiveDate], no_trips: bool) -> String {
+    // 名词必须与 candidate_dates 实际取的日期对齐：酒店按入住日、市内交通按打车日、
+    // 高速按通行日、退改签按备注里的原航班日；取不到对应日期才回落到开票日期。
+    // 否则会出现"原航班日 2026-05-20，写作开票日期"这种指错日期的说明。
+    let noun = match inv.category {
+        InvoiceCategory::Hotel => "入住日期",
+        InvoiceCategory::CityTransport => "打车日期",
+        InvoiceCategory::Toll => "通行日期",
+        // 退改签有 travel_date 时归趟用的是原航班日期（见 candidate_dates），名词要跟着换
+        InvoiceCategory::TicketChange if inv.travel_date.is_some() => "原航班日期",
+        _ => "开票日期",
+    };
+    let mut sorted = dates.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let range = match (sorted.first(), sorted.last()) {
+        (Some(a), Some(b)) if a != b => format!("{}~{}", fmt(*a), fmt(*b)),
+        (Some(a), _) => fmt(*a),
+        _ => "未知".to_string(),
+    };
+    if no_trips {
+        format!("{noun} {range}，当前还没有任何一趟出差可归入")
+    } else {
+        format!("{noun} {range}，不在任何一趟出差区间内")
+    }
+}
+
 /// 非票据发票按日期落入趟窗口 [start, end]：候选日期任一命中即归入，跨窗口取最早开始；
 /// 全部在窗口外进待调整。
 /// 市内交通（滴滴/高德等）额外要求打车城市 ∈ 该趟票据链城市，否则剔除进待调整。
@@ -216,8 +313,8 @@ fn city_matches_trip(inv: &Invoice, trip_cities: &HashSet<String>) -> bool {
 fn assign_by_date(
     match_results: &[MatchResult],
     tickets: &[Ticket],
-    trips: &mut Vec<TripGroup>,
-    unassigned: &mut Vec<String>,
+    trips: &mut [TripGroup],
+    unassigned: &mut Vec<UnassignedReason>,
 ) {
     let ticket_ids: HashSet<&str> = tickets.iter().map(|t| t.invoice_id.as_str()).collect();
     let windows: Vec<(NaiveDate, NaiveDate)> = trips
@@ -245,7 +342,11 @@ fn assign_by_date(
         .collect();
 
     let mut assigned: HashMap<&str, usize> = HashMap::new();
-    let mut unassigned_set: HashSet<String> = unassigned.iter().cloned().collect();
+    // 票据阶段已产出的理由先占位：按日期归入失败时保留原始原因，不被覆盖
+    let mut reasons: HashMap<String, UnassignedReason> = unassigned
+        .iter()
+        .map(|r| (r.invoice_id.clone(), r.clone()))
+        .collect();
 
     for m in match_results {
         let inv = &m.invoice;
@@ -254,11 +355,14 @@ fn assign_by_date(
         }
         let dates = candidate_dates(inv);
         let mut best: Option<usize> = None;
+        // 日期命中但被城市规则剔除的趟：说明"有趟接得上，是城市对不上"
+        let mut city_blocked: Option<usize> = None;
         for (i, (s, e)) in windows.iter().enumerate() {
             if dates.iter().any(|d| *d >= *s && *d <= *e) {
                 if inv.category == InvoiceCategory::CityTransport
                     && !city_matches_trip(inv, &trip_cities[i])
                 {
+                    city_blocked = city_blocked.or(Some(i));
                     continue;
                 }
                 match best {
@@ -273,7 +377,23 @@ fn assign_by_date(
                 assigned.insert(inv.id.as_str(), i);
             }
             None => {
-                unassigned_set.insert(inv.id.clone());
+                let reason = match city_blocked {
+                    Some(i) => {
+                        let dest = &trips[i].destination;
+                        let label = if dest.is_empty() { "该趟" } else { &format!("「{dest}」这趟") };
+                        UnassignedReason {
+                            invoice_id: inv.id.clone(),
+                            code: UnassignedReasonCode::CityMismatch,
+                            detail: format!("打车城市不属于{label}出差的城市"),
+                        }
+                    }
+                    None => UnassignedReason {
+                        invoice_id: inv.id.clone(),
+                        code: UnassignedReasonCode::DateOutOfRange,
+                        detail: date_range_detail(inv, &dates, windows.is_empty()),
+                    },
+                };
+                reasons.insert(inv.id.clone(), reason);
             }
         }
     }
@@ -284,8 +404,10 @@ fn assign_by_date(
     for trip in trips.iter_mut() {
         trip.invoice_ids.sort();
     }
-    *unassigned = unassigned_set.into_iter().collect();
-    unassigned.sort();
+    // HashMap 迭代无序，按发票 id 排一次，保证输出稳定（界面顺序与测试都依赖它）
+    let mut out: Vec<UnassignedReason> = reasons.into_values().collect();
+    out.sort_by(|a, b| a.invoice_id.cmp(&b.invoice_id));
+    *unassigned = out;
 }
 
 /// 主入口：origin 为 None 时自动分趟，Some 时以指定出发城市全量重分
@@ -296,9 +418,11 @@ pub fn segment_trips(match_results: &[MatchResult], origin: Option<&str>) -> Seg
         None => segment_auto(&tickets),
     };
     assign_by_date(match_results, &tickets, &mut trips, &mut unassigned);
+    unassigned.sort_by(|a, b| a.invoice_id.cmp(&b.invoice_id));
     SegmentResult {
+        unassigned_ids: unassigned.iter().map(|r| r.invoice_id.clone()).collect(),
         trips,
-        unassigned_ids: unassigned,
+        unassigned_reasons: unassigned,
     }
 }
 
@@ -640,6 +764,55 @@ mod tests {
         assert!(seg.unassigned_ids.is_empty());
     }
 
+    // 退票费按备注里的原航班日期归趟，而不是按开票日期
+    // 场景：5/20 飞长沙→上海，退票 5/23 打款开票；出行日期 5/20 才在趟窗口内
+    #[test]
+    fn test_ticket_change_uses_travel_date_not_invoice_date() {
+        let mut refund = inv("r1", InvoiceCategory::TicketChange, "2026-05-23");
+        refund.travel_date = NaiveDate::parse_from_str("2026-05-20", "%Y-%m-%d").ok();
+        let results = vec![
+            mr(ticket("t1", "长沙", "上海", "2026-05-20")),
+            mr(ticket("t2", "上海", "长沙", "2026-05-22")),
+            mr(refund),
+        ];
+        let seg = segment_trips(&results, None);
+        assert_eq!(seg.trips.len(), 1);
+        assert!(seg.unassigned_ids.is_empty(), "退票费应按出行日期归入该趟");
+        assert!(seg.trips[0].invoice_ids.contains(&"r1".to_string()));
+    }
+
+    // 回归：退票费没有 travel_date（备注里没航班）→ 仍按开票日期，落在窗口外则进待调整
+    #[test]
+    fn test_ticket_change_without_travel_date_falls_back_to_invoice_date() {
+        let refund = inv("r1", InvoiceCategory::TicketChange, "2026-06-10");
+        let results = vec![
+            mr(ticket("t1", "长沙", "上海", "2026-05-20")),
+            mr(ticket("t2", "上海", "长沙", "2026-05-22")),
+            mr(refund),
+        ];
+        let seg = segment_trips(&results, None);
+        assert_eq!(seg.trips.len(), 1);
+        assert_eq!(seg.unassigned_ids, vec!["r1".to_string()]);
+    }
+
+    // 退票费不能当作出程票参与分趟链：它没有"到达城市"可推进 frontier
+    #[test]
+    fn test_ticket_change_not_used_as_segment_ticket() {
+        let mut refund = inv("r1", InvoiceCategory::TicketChange, "2026-05-20");
+        refund.travel_date = NaiveDate::parse_from_str("2026-05-20", "%Y-%m-%d").ok();
+        refund.departure_city = Some("长沙".to_string());
+        refund.arrival_city = Some("上海".to_string());
+        let results = vec![
+            mr(ticket("t1", "长沙", "上海", "2026-05-20")),
+            mr(ticket("t2", "上海", "长沙", "2026-05-22")),
+            mr(refund),
+        ];
+        let seg = segment_trips(&results, None);
+        assert_eq!(seg.trips.len(), 1);
+        // 票据链只有 t1/t2，退票费走日期归入而非成为票
+        assert_eq!(seg.trips[0].ticket_ids, vec!["t1".to_string(), "t2".to_string()]);
+    }
+
     // 滴滴全部行程都在所有趟窗口外 → 待调整
     #[test]
     fn test_auto_city_transport_outside_windows_unassigned() {
@@ -870,5 +1043,174 @@ mod tests {
         assert_eq!(seg.trips.len(), 1);
         assert!(seg.trips[0].invoice_ids.iter().any(|id| id == "h1"));
         assert!(seg.unassigned_ids.is_empty());
+    }
+
+    // ── 未归趟原因：每张待调整发票都应给出可展示的具体原因 ──
+
+    /// 便于断言：取某张发票的原因
+    fn reason_of<'a>(seg: &'a SegmentResult, id: &str) -> &'a UnassignedReason {
+        seg.unassigned_reasons
+            .iter()
+            .find(|r| r.invoice_id == id)
+            .unwrap_or_else(|| panic!("缺少 {id} 的未归趟原因"))
+    }
+
+    #[test]
+    fn test_reason_ids_align_with_unassigned_ids() {
+        let results = vec![
+            mr(ticket("t1", "长沙", "上海", "2026-05-20")),
+            mr(ticket("t2", "上海", "长沙", "2026-05-22")),
+            mr(inv("m1", InvoiceCategory::Meal, "2026-07-01")),
+        ];
+        let seg = segment_trips(&results, None);
+        assert_eq!(seg.unassigned_ids, vec!["m1".to_string()]);
+        // 界面按 unassigned_ids 取原因，两者必须一一对应且同序
+        assert_eq!(
+            seg.unassigned_reasons
+                .iter()
+                .map(|r| r.invoice_id.clone())
+                .collect::<Vec<_>>(),
+            seg.unassigned_ids
+        );
+    }
+
+    #[test]
+    fn test_reason_date_out_of_range_names_the_date() {
+        let meal = inv("m1", InvoiceCategory::Meal, "2026-07-01");
+        let results = vec![
+            mr(ticket("t1", "长沙", "上海", "2026-05-20")),
+            mr(ticket("t2", "上海", "长沙", "2026-05-22")),
+            mr(meal),
+        ];
+        let seg = segment_trips(&results, None);
+        let r = reason_of(&seg, "m1");
+        assert_eq!(r.code, UnassignedReasonCode::DateOutOfRange);
+        assert!(r.detail.contains("2026-07-01"), "详情应点明日期: {}", r.detail);
+        assert!(r.detail.contains("不在任何一趟出差区间内"), "详情应说明落空原因: {}", r.detail);
+    }
+
+    #[test]
+    fn test_reason_uses_category_specific_date_noun() {
+        let mut hotel = inv("h1", InvoiceCategory::Hotel, "2026-07-01");
+        hotel.hotel_detail = Some(HotelDetail {
+            check_in: NaiveDate::parse_from_str("2026-07-02", "%Y-%m-%d").ok(),
+            check_out: NaiveDate::parse_from_str("2026-07-03", "%Y-%m-%d").ok(),
+            nights: 1,
+            nightly_rate: 100.0,
+        });
+        let results = vec![
+            mr(ticket("t1", "长沙", "上海", "2026-05-20")),
+            mr(ticket("t2", "上海", "长沙", "2026-05-22")),
+            mr(hotel),
+        ];
+        let seg = segment_trips(&results, None);
+        let r = reason_of(&seg, "h1");
+        // 酒店按入住日判定，理由里应写"入住日期 2026-07-02"而非开票日期
+        assert!(r.detail.starts_with("入住日期 2026-07-02"), "详情: {}", r.detail);
+    }
+
+    // 退改签按备注里的原航班日期判定，理由里应写"原航班日期"而非"开票日期"
+    #[test]
+    fn test_reason_ticket_change_names_original_flight_date() {
+        let mut refund = inv("r1", InvoiceCategory::TicketChange, "2026-05-23");
+        refund.travel_date = NaiveDate::parse_from_str("2026-05-20", "%Y-%m-%d").ok();
+        // 趟窗口挪到 6 月，让原航班日 5/20 也落在窗口外，才拿得到 DateOutOfRange 理由
+        let results = vec![
+            mr(ticket("t1", "长沙", "上海", "2026-06-10")),
+            mr(ticket("t2", "上海", "长沙", "2026-06-12")),
+            mr(refund),
+        ];
+        let seg = segment_trips(&results, None);
+        let r = reason_of(&seg, "r1");
+        assert_eq!(r.code, UnassignedReasonCode::DateOutOfRange);
+        // 归趟用的是原航班日 5/20，理由也得指 5/20、写"原航班日期"，
+        // 写成"开票日期 2026-05-23"既指错日期也与判定依据不符
+        assert!(r.detail.starts_with("原航班日期 2026-05-20"), "详情: {}", r.detail);
+        assert!(!r.detail.contains("开票日期"), "不应提及开票日期: {}", r.detail);
+    }
+
+    // 回归：退改签没解析出原航班日期 → 归趟本就退回开票日期，名词也应是开票日期
+    #[test]
+    fn test_reason_ticket_change_without_travel_date_says_invoice_date() {
+        let refund = inv("r1", InvoiceCategory::TicketChange, "2026-05-23");
+        let results = vec![
+            mr(ticket("t1", "长沙", "上海", "2026-06-10")),
+            mr(ticket("t2", "上海", "长沙", "2026-06-12")),
+            mr(refund),
+        ];
+        let seg = segment_trips(&results, None);
+        let r = reason_of(&seg, "r1");
+        assert!(r.detail.starts_with("开票日期 2026-05-23"), "详情: {}", r.detail);
+    }
+
+    #[test]
+    fn test_reason_city_transport_names_the_trip() {
+        let mut ct = inv("c1", InvoiceCategory::CityTransport, "2026-05-21");
+        ct.seller_name = "滴滴出行".to_string();
+        ct.itineraries = vec![crate::models::invoice::Itinerary {
+            date_time: "2026-05-21 09:00".to_string(),
+            provider: "滴滴".to_string(),
+            pickup: "西湖区".to_string(),
+            dropoff: "滨江".to_string(),
+            amount: 30.0,
+            incomplete_fields: vec![],
+            city: "杭州市".to_string(),
+        }];
+        let results = vec![
+            mr(ticket("t1", "长沙", "上海", "2026-05-20")),
+            mr(ticket("t2", "上海", "长沙", "2026-05-22")),
+            mr(ct),
+        ];
+        let seg = segment_trips(&results, None);
+        let r = reason_of(&seg, "c1");
+        // 日期能接上、但打车城市不在这趟链上 → 理由须区分于"日期不符"
+        assert_eq!(r.code, UnassignedReasonCode::CityMismatch);
+        assert!(r.detail.contains("上海"), "理由应指出是哪一趟: {}", r.detail);
+    }
+
+    #[test]
+    fn test_reason_no_return_ticket() {
+        let results = vec![mr(ticket("t1", "长沙", "武汉", "2026-05-20"))];
+        let seg = segment_trips(&results, None);
+        let r = reason_of(&seg, "t1");
+        assert_eq!(r.code, UnassignedReasonCode::NoReturnTicket);
+        assert!(r.detail.contains("武汉") && r.detail.contains("长沙"), "详情: {}", r.detail);
+    }
+
+    #[test]
+    fn test_reason_origin_mismatch() {
+        // 设定出发城市为长沙：北京出发的票无法参与分趟；长沙出发的去程缺返程
+        let results = vec![
+            mr(ticket("t1", "北京", "长沙", "2026-05-20")),
+            mr(ticket("t2", "长沙", "北京", "2026-05-22")),
+        ];
+        let seg = segment_trips(&results, Some("长沙"));
+        let r1 = reason_of(&seg, "t1");
+        assert_eq!(r1.code, UnassignedReasonCode::OriginMismatch);
+        assert!(r1.detail.contains("长沙"), "详情: {}", r1.detail);
+        assert_eq!(reason_of(&seg, "t2").code, UnassignedReasonCode::NoReturnTicket);
+    }
+
+    #[test]
+    fn test_reason_chain_broken() {
+        // 长沙→武汉 开了链，下一张既不从武汉出发、也不是返长沙 → 断链
+        let results = vec![
+            mr(ticket("t1", "长沙", "武汉", "2026-05-20")),
+            mr(ticket("t2", "上海", "广州", "2026-05-21")),
+        ];
+        let seg = segment_trips(&results, Some("长沙"));
+        let r = reason_of(&seg, "t2");
+        assert_eq!(r.code, UnassignedReasonCode::ChainBroken);
+        assert!(r.detail.contains("武汉"), "理由应说明期望的衔接点: {}", r.detail);
+    }
+
+    #[test]
+    fn test_reason_no_trips_yet() {
+        // 无任何票据 → 无趟次可归；理由不应说成"不在区间内"
+        let results = vec![mr(inv("m1", InvoiceCategory::Meal, "2026-05-21"))];
+        let seg = segment_trips(&results, None);
+        let r = reason_of(&seg, "m1");
+        assert_eq!(r.code, UnassignedReasonCode::DateOutOfRange);
+        assert!(r.detail.contains("还没有任何一趟出差可归入"), "详情: {}", r.detail);
     }
 }

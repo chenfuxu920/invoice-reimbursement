@@ -357,6 +357,7 @@ import { analyzeStayDays } from '../utils/stay'
 import type { Invoice, MatchResult, Trip, ReimbursementForm as ReimbursementFormResult } from '../types'
 import { CATEGORY_LABELS } from '../types/invoice'
 import { getCategoryBadgeClass } from '../utils/category'
+import { PAYMENT_SOURCE_LABELS } from '../utils/payment'
 
 const { profile } = useProfile()
 
@@ -389,8 +390,6 @@ const tripTotal = computed(() => props.trip.matches.reduce((s, m) => s + m.invoi
 interface DetailSegment { label: string; value: string }
 interface InvoiceDetail { segments: DetailSegment[]; total: boolean }
 
-const SOURCE_LABELS: Record<string, string> = { Wechat: '微信', Alipay: '支付宝' }
-
 // 行程时间补全年份：行程单常缺年份（如 "06-15 10:30"），用发票开票日期的年份补齐
 function normalizeRideTime(raw: string, invoiceDate: string): string {
   const t = raw.trim()
@@ -412,8 +411,14 @@ function buildInvoiceDetail(m: MatchResult): InvoiceDetail {
   if ((inv.category === 'Train' || inv.category === 'Flight') && inv.travel_date) {
     segments.push({ label: '出行', value: inv.travel_time ? `${inv.travel_date} ${inv.travel_time}` : inv.travel_date })
   }
-  if (inv.category === 'TicketChange' && inv.date) {
-    segments.push({ label: '开票', value: inv.date })
+  // 退票费：备注里若提到原航班，出行日期才是"退的是哪一程"；否则退回开票日期
+  if (inv.category === 'TicketChange') {
+    if (inv.travel_date) {
+      segments.push({ label: '原航班', value: inv.travel_time ? `${inv.travel_date} ${inv.travel_time}` : inv.travel_date })
+    }
+    if (inv.date) {
+      segments.push({ label: '开票', value: inv.date })
+    }
   }
   if (inv.category === 'Hotel' && inv.hotel_detail) {
     const hd = inv.hotel_detail
@@ -448,7 +453,7 @@ function buildInvoiceDetail(m: MatchResult): InvoiceDetail {
 
   // 匹配支付的交易时间（区分同票面多笔交易的关键信息）
   for (const p of m.payments) {
-    segments.push({ label: SOURCE_LABELS[p.source] ?? '交易', value: p.transaction_time })
+    segments.push({ label: PAYMENT_SOURCE_LABELS[p.source] ?? '交易', value: p.transaction_time })
   }
 
   if (inv.item_name) segments.push({ label: '商品', value: inv.item_name })

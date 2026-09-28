@@ -233,7 +233,8 @@ const invoiceCount = useCountUp(() => invoiceStore.invoices.length)
 const paymentCount = useCountUp(() => paymentStore.payments.length)
 const matchCount = useCountUp(() => matchStore.matches.length)
 const tripCount = useCountUp(() => matchStore.trips.length)
-const unmatchedCount = useCountUp(() => matchStore.unmatchedInvoices.length + matchStore.unmatchedPayments.length)
+// 与匹配页口径一致：只统计未匹配发票，支付记录多于发票属常态，不算待处理
+const unmatchedCount = useCountUp(() => matchStore.unmatchedInvoices.length)
 
 const flowCards = computed(() => {
   const invoicesDone = hasInvoices.value && hasPayments.value
@@ -272,7 +273,7 @@ const flowCards = computed(() => {
           : { label: '待收集', tone: 'neutral' as BadgeTone },
       stats: [
         { label: '个匹配', value: String(matchCount.value) },
-        { label: '项待处理', value: String(unmatchedCount.value) },
+        { label: '张未匹配', value: String(unmatchedCount.value) },
       ],
       action: matchDone ? '查看' : '去匹配',
       done: matchDone,
