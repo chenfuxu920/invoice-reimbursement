@@ -20,7 +20,7 @@
           <div class="flex items-center gap-6 text-white/90 mt-2">
             <span class="text-sm md:text-base">已匹配 <b class="text-2xl md:text-3xl font-extrabold tabular-nums">{{ matchCount }}</b></span>
             <span class="w-px h-8 bg-white/25" />
-            <span class="text-sm md:text-base">待处理 <b class="text-2xl md:text-3xl font-extrabold tabular-nums">{{ pendingCount }}</b></span>
+            <span class="text-sm md:text-base">未匹配 <b class="text-2xl md:text-3xl font-extrabold tabular-nums">{{ pendingCount }}</b></span>
             <span v-if="!canMatch" class="text-xs text-white/70">（需先收集发票与账单）</span>
           </div>
         </div>
@@ -47,8 +47,68 @@
       </div>
     </section>
 
+    <!-- 未匹配发票：置顶为待处理队列，先处理完再导出 -->
+    <section v-if="matchStore.unmatchedInvoices.length" ref="pendingSection" class="mt-5">
+      <!-- 类别筛选后本类别已无待处理项：降级为一行中性说明，不占用警示位 -->
+      <p v-if="queueQuiet" class="card px-4 py-3 text-xs text-slate-500 animate-fade-in-up">
+        「{{ activeCategoryLabel }}」类别下没有未匹配发票
+      </p>
+      <div v-else class="rounded-3xl border border-amber-200 bg-amber-50/60 p-3 md:p-4 animate-fade-in-up">
+        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 mb-3 px-1">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <AlertTriangle :size="16" />
+            </span>
+            <h3 class="font-display text-base font-bold text-amber-900 truncate">
+              未匹配发票（{{ countLabel(filteredUnmatchedInvoices.length, matchStore.unmatchedInvoices.length) }}）
+            </h3>
+          </div>
+          <p class="text-xs text-amber-800">处理完再导出，避免报销材料缺项</p>
+        </div>
+
+        <div class="space-y-2">
+          <div v-for="(inv, i) in filteredUnmatchedInvoices" :key="inv.id"
+               class="card card-hover group flex flex-wrap items-center justify-between gap-3 px-4 py-3 cursor-pointer animate-fade-in-up"
+               :style="{ animationDelay: `${i * 60}ms` }"
+               @click="handleViewInvoice(inv)">
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                    :class="getCategoryIconWrap(inv.category)">
+                <AppIcon :name="getCategoryIcon(inv.category)" :size="16" />
+              </span>
+              <div class="min-w-0">
+                <p class="font-medium text-slate-800 truncate">{{ inv.invoice_number || '无编号' }}</p>
+                <p class="text-xs text-slate-400 truncate">{{ inv.seller_name || '未知销售方' }}</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+              <span class="font-bold text-slate-800 tabular-nums">¥{{ inv.amount.toFixed(2) }}</span>
+              <select :value="inv.category" @change="handleUpdateCategory(inv.id, ($event.target as HTMLSelectElement).value as InvoiceCategory)" @click.stop
+                      class="input-sm !w-auto !py-1 text-xs cursor-pointer"
+                      :class="getCategoryBadgeClass(inv.category)">
+                <option v-for="(label, key) in CATEGORY_LABELS" :key="key" :value="key">{{ label }}</option>
+              </select>
+              <AppButton variant="primary" size="sm" @click.stop="startManualMatch(inv)">
+                <Wand2 :size="13" /> 手动匹配
+              </AppButton>
+              <span class="text-xs text-primary-600">详情</span>
+              <button @click.stop="requestDeleteInvoice(inv.id)"
+                      class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-300 hover:text-rose-500 hover:bg-rose-50 transition-all opacity-0 group-hover:opacity-100 focus:opacity-100"
+                      :aria-label="'删除发票'" title="删除发票">
+                <X :size="14" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <p v-if="matchStore.unmatchedPayments.length" class="mt-3 px-1 pt-3 border-t border-amber-200 text-xs text-amber-800">
+          另有 {{ matchStore.unmatchedPayments.length }} 笔支付记录未配票——支付多于发票属正常，不计入待处理
+        </p>
+      </div>
+    </section>
+
     <!-- 已匹配 -->
-    <section v-if="matchStore.matches.length" class="mt-8">
+    <section v-if="matchStore.matches.length" class="mt-10">
       <div class="flex items-center justify-between mb-3 animate-fade-in-up">
         <h3 class="font-display text-base font-bold text-slate-800 flex items-center gap-2">
           <CheckCircle2 :size="17" class="text-emerald-500" />
@@ -68,49 +128,10 @@
           @view-payment="handleViewPayment"
           @update-category="handleUpdateCategory"
           @remove-payment="handleRemovePayment"
+          @delete-invoice="requestDeleteInvoice"
         />
       </div>
       <p v-else class="card px-4 py-3 text-xs text-slate-400">「{{ activeCategoryLabel }}」类别下暂无已匹配项</p>
-    </section>
-
-    <!-- 未匹配发票 -->
-    <section v-if="matchStore.unmatchedInvoices.length" class="mt-8">
-      <div class="flex items-center gap-2 mb-3 animate-fade-in-up">
-        <AlertTriangle :size="16" class="text-amber-500" />
-        <h3 class="font-display text-base font-bold text-amber-700">
-          未匹配发票（{{ countLabel(filteredUnmatchedInvoices.length, matchStore.unmatchedInvoices.length) }}）
-        </h3>
-      </div>
-      <div v-if="filteredUnmatchedInvoices.length" class="space-y-2">
-        <div v-for="(inv, i) in filteredUnmatchedInvoices" :key="inv.id"
-             class="card card-hover flex flex-wrap items-center justify-between gap-3 px-4 py-3 cursor-pointer animate-fade-in-up"
-             :style="{ animationDelay: `${i * 60}ms` }"
-             @click="handleViewInvoice(inv)">
-          <div class="flex items-center gap-3 min-w-0">
-            <span class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                  :class="getCategoryIconWrap(inv.category)">
-              <AppIcon :name="getCategoryIcon(inv.category)" :size="16" />
-            </span>
-            <div class="min-w-0">
-              <p class="font-medium text-slate-800 truncate">{{ inv.invoice_number || '无编号' }}</p>
-              <p class="text-xs text-slate-400 truncate">{{ inv.seller_name || '未知销售方' }}</p>
-            </div>
-          </div>
-          <div class="flex items-center gap-3 shrink-0">
-            <span class="font-bold text-slate-800 tabular-nums">¥{{ inv.amount.toFixed(2) }}</span>
-            <select :value="inv.category" @change="handleUpdateCategory(inv.id, ($event.target as HTMLSelectElement).value as InvoiceCategory)" @click.stop
-                    class="input-sm !w-auto !py-1 text-xs cursor-pointer"
-                    :class="getCategoryBadgeClass(inv.category)">
-              <option v-for="(label, key) in CATEGORY_LABELS" :key="key" :value="key">{{ label }}</option>
-            </select>
-            <AppButton variant="primary" size="sm" @click.stop="startManualMatch(inv)">
-              <Wand2 :size="13" /> 手动匹配
-            </AppButton>
-            <span class="text-xs text-primary-600">详情</span>
-          </div>
-        </div>
-      </div>
-      <p v-else class="card px-4 py-3 text-xs text-slate-400">「{{ activeCategoryLabel }}」类别下没有未匹配发票</p>
     </section>
 
     <!-- 未匹配支付 -->
@@ -120,6 +141,7 @@
         <div class="flex items-center gap-2">
           <ChevronRight :size="15" class="text-slate-400 transition-transform duration-200" :class="{ 'rotate-90': showUnmatchedPayments }" />
           <h3 class="font-display text-base font-bold text-slate-700">未匹配支付（{{ matchStore.unmatchedPayments.length }}）</h3>
+          <span class="hidden sm:inline text-xs text-slate-400">支付记录常多于发票，属正常情况</span>
           <span class="text-xs text-slate-400">点击查看详情</span>
         </div>
       </button>
@@ -129,12 +151,12 @@
              @click="handleViewSinglePayment(p)">
           <div class="flex items-center gap-3 min-w-0">
             <span class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
-                  :class="p.source === 'Wechat' ? 'bg-emerald-50 text-emerald-600' : 'bg-primary-50 text-primary-600'">
-              <AppIcon :name="p.source === 'Wechat' ? 'table' : 'table'" :size="14" />
+                  :class="getPaymentSourceTileClass(p.source)">
+              <AppIcon name="table" :size="14" />
             </span>
             <div class="min-w-0">
               <p class="text-sm font-medium text-slate-700 truncate">{{ p.merchant_name }}</p>
-              <span class="text-xs text-slate-400">{{ p.transaction_time }} · {{ p.source === 'Wechat' ? '微信' : '支付宝' }}</span>
+              <span class="text-xs text-slate-400">{{ p.transaction_time }} · {{ getPaymentSourceLabel(p.source) }}</span>
             </div>
           </div>
           <span class="text-sm font-semibold text-slate-800 tabular-nums shrink-0">¥{{ p.amount.toFixed(2) }}</span>
@@ -148,22 +170,49 @@
       <AppButton variant="primary" @click="$router.push('/import')">去收集票据</AppButton>
     </AppEmpty>
 
-    <!-- 底部 sticky：去打包导出 -->
+    <!-- 底部 sticky：去打包导出（仍有未处理项时先确认，避免漏项被顺手跳过） -->
     <div v-if="matchStore.matches.length" class="sticky bottom-4 mt-10 z-30">
-      <div class="glass rounded-2xl shadow-card-lg border border-primary-200/50 px-5 py-4 flex items-center justify-between gap-4">
-        <div class="hidden sm:flex items-center gap-5 text-sm">
-          <span class="text-slate-600"><b class="text-lg text-primary-700 tabular-nums">{{ matchStore.matches.length }}</b> 个已匹配</span>
-          <span v-if="matchStore.unmatchedInvoices.length || matchStore.unmatchedPayments.length" class="text-amber-600">
-            <b class="text-lg tabular-nums">{{ matchStore.unmatchedInvoices.length + matchStore.unmatchedPayments.length }}</b> 个待处理
+      <div class="rounded-2xl shadow-card-lg bg-white/90 border px-5 py-4 flex items-center justify-between gap-4 transition-colors duration-300"
+           :class="hasPending ? 'border-amber-300' : 'border-white/60'">
+        <div class="flex items-center gap-5 text-sm min-w-0">
+          <span class="hidden sm:inline text-slate-600"><b class="text-lg text-primary-700 tabular-nums">{{ matchStore.matches.length }}</b> 个已匹配</span>
+          <span v-if="hasPending" class="inline-flex items-center gap-1.5 font-semibold text-amber-700">
+            <AlertTriangle :size="15" class="shrink-0" /><b class="text-lg tabular-nums">{{ pendingCount }}</b> 张发票未匹配
           </span>
-          <span v-else class="text-emerald-600"><CheckCircle2 :size="15" class="inline-block -mt-0.5 mr-1" />全部处理完毕</span>
+          <span v-else class="hidden sm:inline text-emerald-600"><CheckCircle2 :size="15" class="inline-block -mt-0.5 mr-1" />全部处理完毕</span>
         </div>
-        <button class="btn-primary-glow px-6 py-2.5 text-sm shrink-0" @click="$router.push('/export')">
+        <button v-if="hasPending" class="btn-caution px-6 py-2.5 text-sm shrink-0" @click="showExportConfirm = true">
+          <AlertTriangle :size="16" />
+          仍要导出
+          <ArrowRight :size="16" />
+        </button>
+        <button v-else class="btn-primary-glow px-6 py-2.5 text-sm shrink-0" @click="goExport">
           去打包导出
           <ArrowRight :size="16" />
         </button>
       </div>
     </div>
+
+    <!-- 带未处理发票进入导出前的确认（匹配页拦截，避免直接跳到下一步） -->
+    <ConfirmDialog
+      :visible="showExportConfirm"
+      :title="`还有 ${pendingCount} 张发票未匹配`"
+      :message="pendingExportMessage"
+      confirm-text="仍要导出"
+      cancel-text="返回处理"
+      @confirm="confirmExport"
+      @cancel="cancelExport"
+    />
+
+    <!-- 删除未匹配发票确认（已匹配发票的删除确认在 MatchCard 内部） -->
+    <ConfirmDialog
+      :visible="deleteTarget !== null"
+      title="删除发票"
+      :message="deleteMessage"
+      confirm-text="删除"
+      @confirm="confirmDeleteInvoice"
+      @cancel="deleteTarget = null"
+    />
 
     <!-- 手动匹配对话框 -->
     <MatchAdjustDialog
@@ -198,8 +247,9 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
 import {
-  ScanSearch, Sparkles, CheckCircle2, AlertTriangle, ArrowRight, ChevronRight, Wand2, Loader2, ListFilter,
+  ScanSearch, Sparkles, CheckCircle2, AlertTriangle, ArrowRight, ChevronRight, Wand2, Loader2, ListFilter, X,
 } from 'lucide-vue-next'
 import { useInvoiceStore } from '../stores/invoice'
 import { usePaymentStore } from '../stores/payment'
@@ -211,6 +261,7 @@ import AppButton from '../components/ui/AppButton.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
 import AppEmpty from '../components/ui/AppEmpty.vue'
 import CategoryFilterChips from '../components/ui/CategoryFilterChips.vue'
+import ConfirmDialog from '../components/ui/ConfirmDialog.vue'
 import { toast } from '../composables/toast'
 import { listen } from '@tauri-apps/api/event'
 import MatchAdjustDialog from '../components/MatchAdjustDialog.vue'
@@ -219,10 +270,12 @@ import PaymentDetailModal from '../components/PaymentDetailModal.vue'
 import type { Invoice, MatchResult, PaymentRecord, InvoiceCategory, ItineraryPaymentPair } from '../types'
 import { CATEGORY_LABELS } from '../types/invoice'
 import { getCategoryBadgeClass, getCategoryIcon, getCategoryLabel } from '../utils/category'
+import { getPaymentSourceLabel, getPaymentSourceTileClass } from '../utils/payment'
 
 const invoiceStore = useInvoiceStore()
 const paymentStore = usePaymentStore()
 const matchStore = useMatchStore()
+const router = useRouter()
 
 // 发票类别筛选：同时作用于已匹配与未匹配发票两个列表
 const activeCategory = ref<InvoiceCategory | null>(null)
@@ -242,8 +295,61 @@ const filteredMatches = computed(() =>
 const filteredUnmatchedInvoices = computed(() =>
   activeCategory.value ? matchStore.unmatchedInvoices.filter(i => i.category === activeCategory.value) : matchStore.unmatchedInvoices
 )
+// 类别筛选后当前视图没有未匹配项：警示色的待处理容器降级为中性，避免「假警报」
+const queueQuiet = computed(() => !!activeCategory.value && filteredUnmatchedInvoices.value.length === 0)
 function countLabel(filtered: number, total: number): string {
   return activeCategory.value ? `${filtered}/${total}` : String(total)
+}
+
+// 待处理只看未匹配发票：支付记录多于发票是常态（退款、合并支付、账单里本来就有其它消费），
+// 未匹配的支付不构成缺项，因此不进入警示与导出拦截
+const hasPending = computed(() => matchStore.unmatchedInvoices.length > 0)
+const pendingSection = ref<HTMLElement | null>(null)
+const showExportConfirm = ref(false)
+const pendingExportMessage = computed(
+  () => `${matchStore.unmatchedInvoices.length} 张发票未匹配到支付记录。导出的报销材料可能缺项，建议先回上方处理。`
+)
+
+function goExport() {
+  void router.push('/export')
+}
+
+// 删除发票：匹配页与收集页都能删，两边都要清（收集页是发票的来源列表，
+// 只清匹配页会留下一张"幽灵发票"——删不掉、也再匹配不上）
+const deleteTarget = ref<Invoice | null>(null)
+const deleteMessage = computed(() => {
+  if (!deleteTarget.value) return ''
+  const inv = deleteTarget.value
+  const name = inv.seller_name || inv.invoice_number || '未命名'
+  const payments = matchStore.matches.find(m => m.invoice_id === inv.id)?.payments.length ?? 0
+  const tail = payments > 0 ? `其匹配的 ${payments} 笔支付将回到未匹配列表。` : ''
+  return `确定删除发票「${name}」？${tail}此操作不可撤销。`
+})
+
+function requestDeleteInvoice(invoiceId: string) {
+  const inv = matchStore.matches.find(m => m.invoice_id === invoiceId)?.invoice
+    ?? matchStore.unmatchedInvoices.find(i => i.id === invoiceId)
+    ?? null
+  deleteTarget.value = inv
+}
+
+function confirmDeleteInvoice() {
+  if (deleteTarget.value) {
+    matchStore.deleteInvoice(deleteTarget.value.id)
+    invoiceStore.removeInvoice(deleteTarget.value.id)
+    toast('已删除发票，其支付记录已回到未匹配列表', 'info')
+  }
+  deleteTarget.value = null
+}
+function confirmExport() {
+  showExportConfirm.value = false
+  // 已在匹配页确认过，导出页不再重复弹同一个提示
+  matchStore.acknowledgeExportGaps()
+  goExport()
+}
+function cancelExport() {
+  showExportConfirm.value = false
+  pendingSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 const showUnmatchedPayments = ref(false)
@@ -279,7 +385,7 @@ onUnmounted(() => {
 })
 
 const matchCount = useCountUp(() => matchStore.matches.length)
-const pendingCount = useCountUp(() => matchStore.unmatchedInvoices.length + matchStore.unmatchedPayments.length)
+const pendingCount = useCountUp(() => matchStore.unmatchedInvoices.length)
 
 const ICON_WRAPS: Record<InvoiceCategory, string> = {
   Train: 'bg-emerald-100 text-emerald-600',

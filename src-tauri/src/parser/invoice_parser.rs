@@ -335,12 +335,13 @@ fn split_into_regions(text: &str) -> InvoiceRegions {
     regions
 }
 
-/// 从 OCR 文本中提取出发/到达城市（仅 Train/Flight 类发票）
+/// 从 OCR 文本中提取出发/到达城市（仅 Train/Flight/TicketChange 类发票）
+/// 退票费的备注同样可能带行程（如"CA1234 2026-05-15 北京-上海"），归趟需要城市口径
 pub(crate) fn extract_ticket_cities(
     text: &str,
     category: &InvoiceCategory,
 ) -> (Option<String>, Option<String>) {
-    if *category != InvoiceCategory::Train && *category != InvoiceCategory::Flight {
+    if !is_ticket_like(category) {
         return (None, None);
     }
 
@@ -421,13 +422,31 @@ pub(crate) fn extract_ticket_cities(
     (departure, arrival)
 }
 
+/// 票面带出行行程的类别：火车票、机票、退票费
+/// 退票费本身没有"正向"行程，但备注常注明原航班（航班号/日期/城市）；
+/// 少了它就只能退回开票日期去匹配支付、去分趟，而退票打款常与原航班日不在同一天。
+pub(crate) fn is_ticket_like(category: &InvoiceCategory) -> bool {
+    matches!(
+        category,
+        InvoiceCategory::Train | InvoiceCategory::Flight | InvoiceCategory::TicketChange
+    )
+}
+
 /// 从票据 OCR 文本中提取票面实际出行日期（非开票日期）与出发时刻 HH:MM
 pub(crate) fn extract_ticket_travel_date(
     text: &str,
     category: &InvoiceCategory,
 ) -> Option<(Option<NaiveDate>, Option<String>)> {
-    if *category != InvoiceCategory::Train && *category != InvoiceCategory::Flight {
+    if !is_ticket_like(category) {
         return None;
+    }
+
+    // 格式0: 退票费"原航班日期 + 时刻"（"2026-05-15 08:35 CA1234"）。
+    // 必须排在格式 1（只取日期的斜杠格式）之前，否则同一串里的时刻会被丢掉。
+    if let Some(found) = extract_ticket_change_datetime(text, category) {
+        if found.0.is_some() {
+            return Some(found);
+        }
     }
 
     // 格式1: "2026/05/15" — 飞猪等平台备注中的日期（无时刻）
@@ -565,6 +584,58 @@ pub(crate) fn extract_ticket_travel_date(
         }
     }
 
+    None
+}
+
+/// 退票费备注里的"日期 + 原航班时刻"组合
+///
+/// 退票费备注常写成 "2026-05-15 08:35 CA1234"、"2026/05/15 09:10"（时刻紧随日期），
+/// 与铁路的 "…日 15:22开"（时刻带"开"字，格式 2 已覆盖）相反，故单独处理。
+/// 全角字符先归一化，OCR 把空格插在日期中间也能命中。
+///
+/// ponytail: 只对 TicketChange 生效。Flight 走原有的"年月日 + 时刻"格式，
+/// 其 ISO 日期后紧跟的时刻被 test_extract_ticket_travel_date_iso_no_time
+/// 明确断言为"不提取"，此处不改变该行为。
+fn extract_ticket_change_datetime(
+    text: &str,
+    category: &InvoiceCategory,
+) -> Option<(Option<NaiveDate>, Option<String>)> {
+    if *category != InvoiceCategory::TicketChange {
+        return None;
+    }
+    let text = normalize_fullwidth(text);
+
+    // "2026-05-15 08:35" / "2026/05/15 08:35" / "2026年5月15日 08:35"
+    // 时刻可带"起飞/起飞时间"等标签，允许日期与时刻之间夹少量字符（航班号、城市）
+    let re = Regex::new(
+        r"(\d{4})\s*[-/年]\s*(\d{1,2})\s*[-/月]\s*(\d{1,2})\s*日?[^0-9]{0,24}?(\d{1,2}):(\d{2})",
+    )
+    .unwrap();
+    for caps in re.captures_iter(&text) {
+        let y: i32 = match caps.get(1)?.as_str().parse() {
+            Ok(v) => v,
+            _ => continue,
+        };
+        let m: u32 = match caps.get(2)?.as_str().parse() {
+            Ok(v) => v,
+            _ => continue,
+        };
+        let d: u32 = match caps.get(3)?.as_str().parse() {
+            Ok(v) => v,
+            _ => continue,
+        };
+        if let Some(date) = NaiveDate::from_ymd_opt(y, m, d) {
+            if (2020..=2100).contains(&date.year()) {
+                let time = caps
+                    .get(4)
+                    .zip(caps.get(5))
+                    .and_then(|(h, mm)| format_hh_mm(h.as_str(), mm.as_str()));
+                return Some((Some(date), time));
+            }
+        }
+    }
+
+    // 无时刻：退票费备注只给日期也够分趟用，交给通用格式继续匹配
     None
 }
 
@@ -2425,6 +2496,62 @@ mod tests {
                 .expect("should extract travel_date");
         assert_eq!(date.map(|d| d.to_string()), Some("2026-05-18".to_string()));
         assert_eq!(time, None);
+    }
+
+    #[test]
+    fn test_extract_ticket_change_datetime_ticket_change_from_remarks() {
+        // 退票费：备注注明原航班 → 出行日期 + 时刻照常提取
+        let (date, time) = extract_ticket_travel_date(
+            "退票 CA1234 2026/05/15 09:10 经济舱",
+            &InvoiceCategory::TicketChange,
+        )
+        .expect("should extract travel_date for 退票费");
+        assert_eq!(date.map(|d| d.to_string()), Some("2026-05-15".to_string()));
+        assert_eq!(time, Some("09:10".to_string()));
+    }
+
+    #[test]
+    fn test_extract_ticket_change_date_without_time() {
+        // 退票费备注只给日期（飞猪式斜杠格式）→ 有日期、无时刻
+        let (date, time) = extract_ticket_travel_date(
+            "2026/05/15 成都-长沙 3U8767 经济舱H",
+            &InvoiceCategory::TicketChange,
+        )
+        .expect("should extract travel_date");
+        assert_eq!(date.map(|d| d.to_string()), Some("2026-05-15".to_string()));
+        assert_eq!(time, None);
+    }
+
+    #[test]
+    fn test_extract_ticket_change_datetime_ignores_flight_and_others() {
+        // 只对退票费生效：Flight/Train/其它类别的既有行为不得被改变
+        assert!(extract_ticket_change_datetime("2026-05-15 08:35", &InvoiceCategory::Flight).is_none());
+        assert!(extract_ticket_change_datetime("2026-05-15 08:35", &InvoiceCategory::Train).is_none());
+        assert!(extract_ticket_travel_date(
+            "2026-05-15 08:35 CA1234",
+            &InvoiceCategory::Hotel
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn test_extract_ticket_cities_ticket_change() {
+        // 退票费备注里的 "城市-城市" 也要能取出，否则退票费归不进趟
+        let (dep, arr) = extract_ticket_cities(
+            "2026/05/15 成都-长沙 3U8767 经济舱H 退票",
+            &InvoiceCategory::TicketChange,
+        );
+        assert_eq!(dep.as_deref(), Some("成都"));
+        assert_eq!(arr.as_deref(), Some("长沙"));
+    }
+
+    #[test]
+    fn test_is_ticket_like_includes_ticket_change() {
+        assert!(is_ticket_like(&InvoiceCategory::TicketChange));
+        assert!(is_ticket_like(&InvoiceCategory::Flight));
+        assert!(is_ticket_like(&InvoiceCategory::Train));
+        assert!(!is_ticket_like(&InvoiceCategory::Hotel));
+        assert!(!is_ticket_like(&InvoiceCategory::Other));
     }
 
     #[test]

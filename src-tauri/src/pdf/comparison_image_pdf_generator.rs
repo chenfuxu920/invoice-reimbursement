@@ -42,6 +42,7 @@ fn build_payment_text(result: &MatchResult) -> String {
         match src {
             crate::models::payment::PaymentSource::Wechat => "微信单号：",
             crate::models::payment::PaymentSource::Alipay => "支付宝单号：",
+            crate::models::payment::PaymentSource::Manual => "手动补录单号：",
         }
     }
     if result.payments.len() == 1 {

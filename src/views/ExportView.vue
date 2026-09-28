@@ -105,28 +105,34 @@
           <AlertTriangle :size="16" class="text-amber-500" />
           <h3 class="font-display text-base font-bold text-amber-800">待调整（{{ matchStore.unassigned.length }}）</h3>
         </div>
-        <p class="text-xs text-amber-600/90 mb-4 leading-relaxed">
-          以下发票已匹配支付记录，但尚未归入任何一趟出差，可移入某趟；票据可「新建出差」。
+        <p class="text-xs text-amber-700 mb-4 leading-relaxed">
+          以下发票已匹配支付记录，但尚未归入任何一趟出差，每行注明了未归入的原因。可移入某趟；票据可「新建出差」。
         </p>
         <div class="space-y-2">
           <div v-for="m in matchStore.unassigned" :key="m.invoice_id"
-               class="flex flex-wrap items-center gap-2 bg-white/80 rounded-xl px-4 py-2.5 border border-amber-100 text-sm cursor-pointer hover:bg-white hover:shadow-card transition-all"
+               class="bg-white/80 rounded-xl border border-amber-100 cursor-pointer hover:bg-white hover:shadow-card transition-all"
                @click="openDetail(m.invoice)">
-            <span class="w-20 shrink-0 text-xs font-medium chip border" :class="getCategoryBadgeClass(m.invoice.category)">
-              {{ CATEGORY_LABELS[m.invoice.category] }}
-            </span>
-            <span class="text-slate-500 truncate flex-1 min-w-24">{{ m.invoice.seller_name || m.invoice.invoice_number || m.invoice.id }}</span>
-            <span class="text-slate-500 shrink-0">{{ m.invoice.travel_date || m.invoice.date }}</span>
-            <span class="font-semibold text-slate-800 shrink-0 tabular-nums">¥{{ m.invoice.amount.toFixed(2) }}</span>
-            <span class="text-primary-600 text-xs shrink-0">详情</span>
-            <AppButton v-if="isTicket(m.invoice)" variant="primary" size="sm" @click.stop="handleCreateTrip(m)">
-              <Plus :size="12" class="inline-block -mt-0.5" />新建出差
-            </AppButton>
-            <select @click.stop @change="handleMove(m.invoice_id, ($event.target as HTMLSelectElement).value)"
-                    class="input-sm !w-auto shrink-0 cursor-pointer">
-              <option value="" disabled selected>移到出差...</option>
-              <option v-for="t in matchStore.trips" :key="t.id" :value="t.id">出差 {{ t.destination || '未设置' }} {{ t.travelStart }}~{{ t.travelEnd }}</option>
-            </select>
+            <div class="flex flex-wrap items-center gap-2 px-4 pt-2.5 pb-1.5 text-sm">
+              <span class="w-20 shrink-0 text-xs font-medium chip border" :class="getCategoryBadgeClass(m.invoice.category)">
+                {{ CATEGORY_LABELS[m.invoice.category] }}
+              </span>
+              <span class="text-slate-500 truncate flex-1 min-w-24">{{ m.invoice.seller_name || m.invoice.invoice_number || m.invoice.id }}</span>
+              <span class="text-slate-500 shrink-0">{{ m.invoice.travel_date || m.invoice.date }}</span>
+              <span class="font-semibold text-slate-800 shrink-0 tabular-nums">¥{{ m.invoice.amount.toFixed(2) }}</span>
+              <span class="text-primary-600 text-xs shrink-0">详情</span>
+              <AppButton v-if="isTicket(m.invoice)" variant="primary" size="sm" @click.stop="handleCreateTrip(m)">
+                <Plus :size="12" class="inline-block -mt-0.5" />新建出差
+              </AppButton>
+              <select @click.stop @change="handleMove(m.invoice_id, ($event.target as HTMLSelectElement).value)"
+                      class="input-sm !w-auto shrink-0 cursor-pointer">
+                <option value="" disabled selected>移到出差...</option>
+                <option v-for="t in matchStore.trips" :key="t.id" :value="t.id">出差 {{ t.destination || '未设置' }} {{ t.travelStart }}~{{ t.travelEnd }}</option>
+              </select>
+            </div>
+            <p class="flex items-start gap-1.5 px-4 pb-2.5 text-xs leading-relaxed text-amber-800">
+              <HelpCircle :size="13" class="mt-0.5 shrink-0" aria-hidden="true" />
+              <span>未归入原因：{{ reasonText(m.invoice_id) }}</span>
+            </p>
           </div>
         </div>
       </div>
@@ -155,7 +161,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { CheckCircle2, AlertTriangle, Package, FileDown, Plus, ClipboardList } from 'lucide-vue-next'
+import { CheckCircle2, AlertTriangle, Package, FileDown, Plus, ClipboardList, HelpCircle } from 'lucide-vue-next'
 import { useMatchStore } from '../stores/match'
 import { useInvoiceStore } from '../stores/invoice'
 import TripCard from '../components/TripCard.vue'
@@ -202,7 +208,19 @@ const exportWarningMessage = computed(() => {
   return `${parts.join('；')}。导出的报销材料可能不完整，建议先回匹配页核对处理。`
 })
 
-onMounted(() => {
+onMounted(async () => {
+  // 分趟是本页的独立步骤，不在匹配时自动跑：匹配改动过结果就重算一次。
+  // 已有趟次且未被作废时不重算，保留用户在导出页的人工调整。
+  if (matchStore.needsSegmentation()) {
+    try {
+      await matchStore.resegment(matchStore.matches, matchStore.segmentOrigin)
+    } catch (e) {
+      console.error('分趟失败:', e)
+      toast('分趟失败: ' + e, 'error')
+    }
+  }
+  // 匹配页已确认过「带着未处理项也要导出」：本次进入不重复弹同一个提示
+  if (matchStore.consumeExportAcknowledge()) return
   if (hasExportGaps(matchStore.unmatchedInvoices.length, matchStore.matches)) {
     showExportWarning.value = true
   }
@@ -227,6 +245,11 @@ function handleDetailSave(updated: Invoice) {
 
 function isTicket(invoice: Invoice) {
   return invoice.category === 'Train' || invoice.category === 'Flight'
+}
+
+// 未归入原因取自分趟时的判定；缺失时（后端未返回原因）如实说明未知，不编造
+function reasonText(invoiceId: string): string {
+  return matchStore.reasonFor(invoiceId)?.detail || '未记录原因（分趟结果中无此发票的说明）'
 }
 
 const batchFormInfo = computed(() => {

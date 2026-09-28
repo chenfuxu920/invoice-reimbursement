@@ -14,9 +14,16 @@
           差 ¥{{ match.amount_diff.toFixed(2) }}
         </span>
       </div>
-      <AppButton variant="soft" size="sm" @click="$emit('adjust', match)">
-        <SlidersHorizontal :size="13" /> 调整
-      </AppButton>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button @click="requestDeleteInvoice"
+                class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-all"
+                :aria-label="'删除此发票'" title="删除此发票">
+          <Trash2 :size="14" />
+        </button>
+        <AppButton variant="soft" size="sm" @click="$emit('adjust', match)">
+          <SlidersHorizontal :size="13" /> 调整
+        </AppButton>
+      </div>
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -86,8 +93,8 @@
                 <span v-else class="shrink-0 chip border !py-0 !px-1.5 bg-amber-50 text-amber-700 border-amber-200/70"
                       title="该行程未匹配到支付记录">未配对</span>
                 <span v-if="row.payment" class="shrink-0 chip border !py-0 !px-1.5"
-                      :class="row.payment.source === 'Wechat' ? 'bg-emerald-50 text-emerald-700 border-emerald-200/70' : 'bg-primary-50 text-primary-700 border-primary-200/70'">
-                  {{ row.payment.source === 'Wechat' ? '微信' : '支付宝' }}
+                      :class="getPaymentSourceBadgeClass(row.payment.source)">
+                  {{ getPaymentSourceLabel(row.payment.source) }}
                 </span>
               </div>
               <div class="flex items-center gap-1.5 text-xs mt-0.5 flex-wrap">
@@ -119,8 +126,8 @@
               <div class="flex items-center gap-1.5">
                 <p class="text-sm font-medium truncate">{{ p.merchant_name || '未知' }}</p>
                 <span class="shrink-0 chip border !py-0 !px-1.5"
-                      :class="p.source === 'Wechat' ? 'bg-emerald-50 text-emerald-700 border-emerald-200/70' : 'bg-primary-50 text-primary-700 border-primary-200/70'">
-                  {{ p.source === 'Wechat' ? '微信' : '支付宝' }}
+                      :class="getPaymentSourceBadgeClass(p.source)">
+                  {{ getPaymentSourceLabel(p.source) }}
                 </span>
               </div>
               <div class="flex items-center gap-1.5 text-xs mt-0.5 flex-wrap">
@@ -148,17 +155,22 @@
 
     <ConfirmDialog :visible="removeTarget !== null" title="移除支付" :message="removeMessage"
                    confirm-text="移除" @confirm="confirmRemovePayment" @cancel="removeTarget = null" />
+
+    <!-- 删除发票：连带说明其支付会回到未匹配列表，避免误以为钱也一并消失 -->
+    <ConfirmDialog :visible="deleteVisible" title="删除发票" :message="deleteMessage"
+                   confirm-text="删除" @confirm="confirmDeleteInvoice" @cancel="deleteVisible = false" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { Receipt, Wallet, X, Gauge, SlidersHorizontal, Link2, Layers, HandCoins, UserCheck } from 'lucide-vue-next'
+import { Receipt, Wallet, X, Gauge, SlidersHorizontal, Link2, Layers, HandCoins, UserCheck, Trash2 } from 'lucide-vue-next'
 import AppButton from './ui/AppButton.vue'
 import ConfirmDialog from './ui/ConfirmDialog.vue'
 import type { Invoice, MatchResult, InvoiceCategory, PaymentRecord } from '../types'
 import { CATEGORY_LABELS } from '../types/invoice'
 import { getCategoryBadgeClass } from '../utils/category'
+import { getPaymentSourceBadgeClass, getPaymentSourceLabel } from '../utils/payment'
 import { amountDiffClass, amountDiffChipClass } from '../utils/amountDiff'
 
 const props = defineProps<{ match: MatchResult }>()
@@ -168,12 +180,34 @@ const emit = defineEmits<{
   (e: 'view-payment', match: MatchResult, payment?: PaymentRecord): void
   (e: 'update-category', invoiceId: string, category: InvoiceCategory): void
   (e: 'remove-payment', invoiceId: string, paymentId: string): void
+  (e: 'delete-invoice', invoiceId: string): void
 }>()
 
 const removeTarget = ref<{ invoiceId: string; payment: PaymentRecord } | null>(null)
 const removeMessage = computed(() =>
   removeTarget.value ? `确定将该笔 ¥${removeTarget.value.payment.amount.toFixed(2)} 支付移出匹配？移出后将回到未匹配列表。` : ''
 )
+
+const deleteVisible = ref(false)
+const deleteMessage = computed(() => {
+  const inv = props.match.invoice
+  const name = inv.seller_name || inv.invoice_number || '未命名'
+  // 支付是账单里的既有事实，删发票只是让它回到未匹配池，必须说清楚
+  const payments = props.match.payments.length
+  const tail = payments > 0
+    ? `其匹配的 ${payments} 笔支付将回到未匹配列表。`
+    : ''
+  return `确定删除发票「${name}」？${tail}此操作不可撤销。`
+})
+
+function requestDeleteInvoice() {
+  deleteVisible.value = true
+}
+
+function confirmDeleteInvoice() {
+  deleteVisible.value = false
+  emit('delete-invoice', props.match.invoice_id)
+}
 
 function requestRemovePayment(payment: PaymentRecord) {
   removeTarget.value = { invoiceId: props.match.invoice_id, payment }

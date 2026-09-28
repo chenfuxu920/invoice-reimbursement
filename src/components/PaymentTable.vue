@@ -30,8 +30,8 @@
             </td>
             <td class="px-3 py-2.5 text-slate-500">{{ p.payment_method || '-' }}</td>
             <td class="px-3 py-2.5">
-              <span class="chip border !py-0.5 whitespace-nowrap -ml-2.5" :class="p.source === 'Wechat' ? 'bg-emerald-50 text-emerald-700 border-emerald-200/70' : 'bg-primary-50 text-primary-700 border-primary-200/70'">
-                {{ p.source === 'Wechat' ? '微信' : '支付宝' }}
+              <span class="chip border !py-0.5 whitespace-nowrap -ml-2.5" :class="getPaymentSourceBadgeClass(p.source)">
+                {{ getPaymentSourceLabel(p.source) }}
               </span>
             </td>
             <td class="px-3 py-2.5 text-center">
@@ -52,7 +52,7 @@
                 <div><span class="text-slate-400">退款金额:</span> <span class="text-slate-700">¥{{ p.refund_amount.toFixed(2) }}</span></div>
                 <div><span class="text-slate-400">优惠金额:</span> <span class="text-slate-700">¥{{ p.discount.toFixed(2) }}</span></div>
                 <div><span class="text-slate-400">商户名称:</span> <span class="text-slate-700">{{ p.merchant_name }}</span></div>
-                <div><span class="text-slate-400">来源:</span> <span class="text-slate-700">{{ p.source === 'Wechat' ? '微信' : '支付宝' }}</span></div>
+                <div><span class="text-slate-400">来源:</span> <span class="text-slate-700">{{ getPaymentSourceLabel(p.source) }}</span></div>
                 <div><span class="text-slate-400">交易类型:</span> <span class="text-slate-700">{{ p.category || '-' }}</span></div>
                 <div><span class="text-slate-400">支付方式:</span> <span class="text-slate-700">{{ p.payment_method || '-' }}</span></div>
               </div>
@@ -94,6 +94,7 @@
 import { ref, computed } from 'vue'
 import { ChevronDown, Trash2 } from 'lucide-vue-next'
 import type { PaymentRecord } from '../types'
+import { getPaymentSourceBadgeClass, getPaymentSourceLabel } from '../utils/payment'
 
 const props = defineProps<{ payments: PaymentRecord[] }>()
 const emit = defineEmits<{ (e: 'remove', id: string): void }>()
