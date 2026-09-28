@@ -386,7 +386,7 @@ const pageTitle = computed(() => {
 const navItems = computed(() => [
   { to: '/', label: '控制台', icon: Home, badge: 0 },
   { to: '/import', label: '收集票据', icon: Upload, badge: invoiceStore.parseErrors.length },
-  { to: '/match', label: '核对匹配', icon: Link2, badge: matchStore.unmatchedInvoices.length + matchStore.unmatchedPayments.length },
+  { to: '/match', label: '核对匹配', icon: Link2, badge: matchStore.unmatchedInvoices.length },
   { to: '/export', label: '打包导出', icon: Download, badge: matchStore.trips.length },
 ])
 

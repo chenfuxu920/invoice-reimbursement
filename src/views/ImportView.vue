@@ -13,6 +13,10 @@
           <Plus :size="14" />
           手动添加空发票
         </AppButton>
+        <AppButton variant="soft" size="sm" @click="blankPaymentVisible = true">
+          <Plus :size="14" />
+          手动添加支付记录
+        </AppButton>
         <AppButton variant="secondary" size="sm" :disabled="globalLoading" @click="handleGlobalImport">
           <FolderOpen :size="14" />
           全局导入
@@ -123,6 +127,7 @@
     <ManualInvoiceEntryModal :visible="manualVisible" :file-path="manualEntryFile" :error-id="manualEntryErrorId"
                              @close="manualVisible = false" @save="handleManualSave" />
     <BlankInvoiceEntryModal :visible="blankVisible" @close="blankVisible = false" @save="handleBlankSave" />
+    <BlankPaymentEntryModal :visible="blankPaymentVisible" @close="blankPaymentVisible = false" @save="handleBlankPaymentSave" />
     <ConfirmDialog :visible="clearConfirmVisible" title="清空全部数据"
                    message="确定清空全部发票、账单与匹配数据？此操作不可撤销。"
                    confirm-text="清空" @confirm="doClearAll" @cancel="clearConfirmVisible = false" />
@@ -150,8 +155,9 @@ import { toast } from '../composables/toast'
 import InvoiceDetailModal from '../components/InvoiceDetailModal.vue'
 import ManualInvoiceEntryModal from '../components/ManualInvoiceEntryModal.vue'
 import BlankInvoiceEntryModal from '../components/BlankInvoiceEntryModal.vue'
+import BlankPaymentEntryModal from '../components/BlankPaymentEntryModal.vue'
 import ConfirmDialog from '../components/ui/ConfirmDialog.vue'
-import type { Invoice, InvoiceCategory, ParseError } from '../types'
+import type { Invoice, InvoiceCategory, ParseError, PaymentRecord } from '../types'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { consumePendingDrop } from '../composables/pendingDrop'
@@ -181,6 +187,7 @@ const manualVisible = ref(false)
 const manualEntryFile = ref('')
 const manualEntryErrorId = ref('')
 const blankVisible = ref(false)
+const blankPaymentVisible = ref(false)
 const clearConfirmVisible = ref(false)
 const deleteTarget = ref<Invoice | null>(null)
 const deleteMessage = computed(() => {
@@ -407,6 +414,12 @@ function handleManualSave(invoice: Invoice, errorId: string) {
 function handleBlankSave(invoice: Invoice) {
   invoiceStore.addManualInvoice(invoice)
   blankVisible.value = false
+}
+
+function handleBlankPaymentSave(payment: PaymentRecord) {
+  paymentStore.addManualPayment(payment)
+  blankPaymentVisible.value = false
+  toast('已添加手动支付记录', 'success')
 }
 
 async function retryParseError(err: ParseError) {

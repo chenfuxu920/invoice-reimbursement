@@ -50,7 +50,7 @@ impl MatchEngine {
     /// "实际交易时间"最近的；天数差相同时再按金额差决胜。
     ///
     /// 参考日期优先级（预付费场景下开票日期 ≠ 交易时间）：
-    /// 1. travel_date（火车票/机票出行日期）
+    /// 1. travel_date（火车票/机票出行日期；退票费取备注里注明的原航班日期）
     /// 2. toll_travel_time 的日期（高速费通行时间）
     /// 3. hotel_detail.check_in（住宿入住日期）
     /// 4. invoice.date（开票日期，回退）

@@ -1,4 +1,5 @@
-export type PaymentSource = 'Wechat' | 'Alipay'
+/// Manual = 手动补录的支付记录（无账单来源，如纸质收据 / 现金支付）
+export type PaymentSource = 'Wechat' | 'Alipay' | 'Manual'
 
 export interface PaymentRecord {
   id: string

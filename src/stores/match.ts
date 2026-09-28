@@ -1,6 +1,6 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
-import type { MatchResult, Invoice, PaymentRecord, InvoiceCategory, ItineraryPaymentPair, Trip } from '../types'
+import type { MatchResult, Invoice, PaymentRecord, InvoiceCategory, ItineraryPaymentPair, Trip, UnassignedReason, UnassignedReasonCode } from '../types'
 import { invoke } from '@tauri-apps/api/core'
 
 export const useMatchStore = defineStore('match', () => {
@@ -23,6 +23,11 @@ export const useMatchStore = defineStore('match', () => {
   }
 
   const trips = ref<Trip[]>([])
+  // 用户已在匹配页确认「带着未处理项也要导出」，导出页据此不再重复弹同一个提示（读一次即清）
+  const exportGapsAcknowledged = ref(false)
+  // 匹配结果已变、趟次需重算。分趟是导出页的独立步骤，不在匹配时自动跑，
+  // 所以这里作废旧趟次并置脏，由导出页进入时重算（见 needsSegmentation/resegment）。
+  const tripsDirty = ref(false)
   // 待调整 = 已匹配但未归入任何趟（由 matches − trips 派生）。
   // 保证任何已匹配发票要么在趟内、要么出现在待调整区：手动补匹配、分趟未重算等状态漂移都会落到这里。
   const unassigned = computed<MatchResult[]>(() => {
@@ -32,16 +37,41 @@ export const useMatchStore = defineStore('match', () => {
     }
     return matches.value.filter(m => !inTrip.has(m.invoice_id))
   })
+  // 未归趟原因：分趟时由后端给出；此后手动移出/补匹配的场景由本 store 补写。
+  // unassigned 是派生列表，原因必须能覆盖派生列表里的每一项，所以同样以 id 索引存储。
+  const unassignedReasons = ref<Record<string, UnassignedReason>>({})
   const segmentOrigin = ref('')
+
+  function reasonFor(invoiceId: string): UnassignedReason | undefined {
+    return unassignedReasons.value[invoiceId]
+  }
+
+  /// 匹配结果已变但还没分趟。导出页进入时据此触发一次分趟，
+  /// 避免"手动匹配后停在未分趟状态"这种半成品。
+  function needsSegmentation(): boolean {
+    return tripsDirty.value && matches.value.length > 0
+  }
+
+  function setReason(invoiceId: string, code: UnassignedReasonCode, detail: string) {
+    unassignedReasons.value = { ...unassignedReasons.value, [invoiceId]: { invoice_id: invoiceId, code, detail } }
+  }
 
   function isTicket(inv: Invoice) {
     return inv.category === 'Train' || inv.category === 'Flight'
   }
 
+  /// 匹配结果变化后作废旧趟次：留在内存里会展示过期的分组与人工调整，
+  /// 导出页据此重算。清空而非标记，是为了让"未归趟"不会因为陈旧趟次而算错。
+  function invalidateTrips() {
+    trips.value = []
+    unassignedReasons.value = {}
+    tripsDirty.value = true
+  }
+
   async function resegment(matchResults: MatchResult[], origin: string) {
     // 先同步到 store 状态：unassigned 由 matches − trips 派生，必须与分趟用同一份已匹配列表
     matches.value = [...matchResults]
-    const result = await invoke<{ trips: TripGroupDto[]; unassigned_ids: string[] }>('segment_trips', {
+    const result = await invoke<{ trips: TripGroupDto[]; unassigned_ids: string[]; unassigned_reasons?: UnassignedReason[] }>('segment_trips', {
       matchResults,
       origin: origin || null,
     })
@@ -56,6 +86,12 @@ export const useMatchStore = defineStore('match', () => {
         .map(id => matches.value.find(m => m.invoice_id === id))
         .filter((m): m is MatchResult => !!m),
     }))
+    // 原因以本次分趟结果为准：手动补写的理由属于旧的分趟快照，重分后必须丢弃，
+    // 否则已归趟的发票仍带着过时理由。unassigned_reasons 缺字段时（旧后端）留空。
+    unassignedReasons.value = {}
+    for (const r of result.unassigned_reasons || []) {
+      unassignedReasons.value[r.invoice_id] = r
+    }
     // 兜底：无任何票据时全部作为单趟展示（保持原有单张导出可用）
     if (trips.value.length === 0 && !matches.value.some(m => isTicket(m.invoice))) {
       trips.value = [{
@@ -68,14 +104,17 @@ export const useMatchStore = defineStore('match', () => {
         matches: [...matches.value],
       }]
     }
+    tripsDirty.value = false
   }
 
   function moveToTrip(invoiceId: string, targetTripId: string | null) {
     let match: MatchResult | undefined
+    let fromTrip: Trip | undefined
     for (const trip of trips.value) {
       const idx = trip.matches.findIndex(m => m.invoice_id === invoiceId)
       if (idx >= 0) {
         match = trip.matches.splice(idx, 1)[0]
+        fromTrip = trip
         if (isTicket(match.invoice)) {
           trip.ticketIds = trip.ticketIds.filter(id => id !== invoiceId)
         }
@@ -87,14 +126,23 @@ export const useMatchStore = defineStore('match', () => {
       match = matches.value.find(m => m.invoice_id === invoiceId)
     }
     if (!match) return
-    // 目标为 null = 移出趟，留在待调整（派生列表自动包含）
-    if (targetTripId === null) return
+    // 目标为 null = 移出趟，留在待调整（派生列表自动包含）。补写原因，避免该行无理由
+    if (targetTripId === null) {
+      if (fromTrip) {
+        const where = fromTrip.destination || '未设置目的地'
+        setReason(invoiceId, 'MovedOut', `已手动从「${where}」这趟移出`)
+      }
+      return
+    }
     const target = trips.value.find(t => t.id === targetTripId)
     if (target) {
       target.matches.push(match)
       if (isTicket(match.invoice) && !target.ticketIds.includes(invoiceId)) {
         target.ticketIds.push(invoiceId)
       }
+      // 已归趟，清掉旧原因
+      const { [invoiceId]: _dropped, ...rest } = unassignedReasons.value
+      unassignedReasons.value = rest
     }
   }
 
@@ -110,6 +158,8 @@ export const useMatchStore = defineStore('match', () => {
       ticketIds: [match.invoice_id],
       matches: [match],
     })
+    const { [match.invoice_id]: _dropped, ...rest } = unassignedReasons.value
+    unassignedReasons.value = rest
   }
 
   async function autoMatch(invoices: Invoice[], payments: PaymentRecord[], tolerance = 1.0) {
@@ -121,7 +171,9 @@ export const useMatchStore = defineStore('match', () => {
       matches.value = result.matched
       unmatchedInvoices.value = result.unmatched_invoices
       unmatchedPayments.value = result.unmatched_payments
-      await resegment(matches.value, segmentOrigin.value)
+      // 匹配只负责发票↔支付，不碰分趟：分趟是导出页的独立步骤（见 resegment）。
+      // 匹配结果一变，已算出的趟次与人工调整就都过期了，这里直接作废，等导出页重算。
+      invalidateTrips()
     } catch (e) {
       // 后端反序列化/匹配失败时显式抛出，避免被静默吞掉（表现为"点击无反应"）
       console.error('自动匹配失败:', e)
@@ -146,6 +198,27 @@ export const useMatchStore = defineStore('match', () => {
         trip.ticketIds = trip.ticketIds.filter(id => id !== invoiceId)
       }
     }
+  }
+
+  /// 从匹配页删除一张发票：发票本身从两个列表中消失，但**它占用的支付要还回未匹配列表**
+  /// （支付记录是账单里的事实，删发票不该连带删掉钱）。
+  /// 与 unmatchInvoice 的区别：那张是把发票退回到"未匹配"等用户重配，这张是彻底删掉。
+  function deleteInvoice(invoiceId: string) {
+    const match = matches.value.find(m => m.invoice_id === invoiceId)
+    if (match) {
+      matches.value = matches.value.filter(m => m.invoice_id !== invoiceId)
+      unmatchedPayments.value = [...unmatchedPayments.value, ...match.payments]
+    }
+    unmatchedInvoices.value = unmatchedInvoices.value.filter(i => i.id !== invoiceId)
+    // 同步清理趟内残留：发票已不存在，不应继续留在趟中（否则趟内展示与导出仍会带上）
+    for (const trip of trips.value) {
+      const idx = trip.matches.findIndex(m => m.invoice_id === invoiceId)
+      if (idx >= 0) {
+        trip.matches.splice(idx, 1)
+        trip.ticketIds = trip.ticketIds.filter(id => id !== invoiceId)
+      }
+    }
+    invalidateTrips()
   }
 
   /// 从匹配结果中摘除一笔支付：同步 payments/payment_ids/行程配对与金额差。
@@ -185,17 +258,6 @@ export const useMatchStore = defineStore('match', () => {
   ) {
     // 先抢占选中的已用支付（从原发票匹配移除），再走正常手动匹配流程
     takeOverUsedPayments(invoice.id, payments)
-    // 记录原趟归属：调整已归趟发票的匹配后就地替换，发票留在原趟且数据保持最新
-    let homeTrip: Trip | undefined
-    let homeIdx = -1
-    for (const trip of trips.value) {
-      const idx = trip.matches.findIndex(m => m.invoice_id === invoice.id)
-      if (idx >= 0) {
-        homeTrip = trip
-        homeIdx = idx
-        break
-      }
-    }
     unmatchInvoice(invoice.id)
     const matchResult: MatchResult = await invoke('manual_match', {
       invoice,
@@ -203,15 +265,11 @@ export const useMatchStore = defineStore('match', () => {
       itineraryPaymentPairs,
     })
     matches.value.push(matchResult)
-    if (homeTrip) {
-      homeTrip.matches.splice(Math.min(homeIdx, homeTrip.matches.length), 0, matchResult)
-      if (isTicket(matchResult.invoice) && !homeTrip.ticketIds.includes(invoice.id)) {
-        homeTrip.ticketIds.push(invoice.id)
-      }
-    }
     unmatchedInvoices.value = unmatchedInvoices.value.filter(i => i.id !== invoice.id)
     const usedIds = new Set(payments.map(p => p.id))
     unmatchedPayments.value = unmatchedPayments.value.filter(p => !usedIds.has(p.id))
+    // 手动匹配只改发票↔支付关系，趟次留给导出页重算（与 autoMatch 同一约定）
+    invalidateTrips()
   }
 
   function removePayment(invoiceId: string, paymentId: string) {
@@ -228,12 +286,15 @@ export const useMatchStore = defineStore('match', () => {
         match.match_type = 'OneToOne'
       }
     }
+    invalidateTrips()
   }
 
   function updateInvoiceCategory(invoiceId: string, category: InvoiceCategory) {
     const match = matches.value.find(m => m.invoice_id === invoiceId)
     if (match) {
       match.invoice = { ...match.invoice, category }
+      // 类别决定归趟口径（市内交通查城市、酒店查入住日），改了就得重算
+      invalidateTrips()
     }
     const inv = unmatchedInvoices.value.find(i => i.id === invoiceId)
     if (inv) {
@@ -302,6 +363,8 @@ export const useMatchStore = defineStore('match', () => {
     reimbursementHtml.value = null
     trips.value = []
     segmentOrigin.value = ''
+    unassignedReasons.value = {}
+    tripsDirty.value = false
   }
 
   // 就地更新 match 中的发票（趟内/待调整引用同一 MatchResult 对象，自动同步）
@@ -311,11 +374,23 @@ export const useMatchStore = defineStore('match', () => {
     }
   }
 
+  function acknowledgeExportGaps() {
+    exportGapsAcknowledged.value = true
+  }
+  // 取出并复位确认标记：导出页只在这一次进入时免提示
+  function consumeExportAcknowledge(): boolean {
+    const acknowledged = exportGapsAcknowledged.value
+    exportGapsAcknowledged.value = false
+    return acknowledged
+  }
+
   return {
     matches, unmatchedInvoices, unmatchedPayments, loading, reimbursementHtml,
-    trips, unassigned, segmentOrigin,
-    autoMatch, unmatchInvoice, manualMatch, removePayment, updateInvoiceCategory,
+    trips, unassigned, unassignedReasons, segmentOrigin, reasonFor,
+    needsSegmentation,
+    autoMatch, unmatchInvoice, deleteInvoice, manualMatch, removePayment, updateInvoiceCategory,
     renderReimbursementHtml, saveReimbursementHtml, clearMatches,
     resegment, moveToTrip, createTripFromTicket, updateMatchInvoice,
+    acknowledgeExportGaps, consumeExportAcknowledge,
   }
 })

@@ -5,7 +5,7 @@
         <div class="flex items-center gap-2">
           <h2 class="text-base font-semibold text-slate-800">支付详情</h2>
           <span v-if="payments.length > 1" class="px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-600">#{{ activeIndex + 1 }} / {{ payments.length }}</span>
-          <span v-else-if="payments.length === 1" class="px-2 py-0.5 rounded text-xs font-medium" :class="sourceBadgeClass">{{ sourceLabel }}</span>
+          <span v-else-if="payments.length === 1" class="px-2 py-0.5 rounded border text-xs font-medium" :class="sourceBadgeClass">{{ sourceLabel }}</span>
         </div>
         <button class="text-slate-400 hover:text-slate-600" aria-label="关闭" @click="$emit('close')">
           <AppIcon name="x" :size="16" />
@@ -30,7 +30,7 @@
           <div class="bg-slate-50 rounded p-3 col-span-2">
             <p class="text-xs text-slate-500">商户名称</p>
             <p class="font-medium text-lg">{{ activePayment?.merchant_name || '未知' }}</p>
-            <span v-if="payments.length > 1" class="px-2 py-0.5 rounded text-xs font-medium" :class="sourceBadgeClass">{{ sourceLabel }}</span>
+            <span v-if="payments.length > 1" class="px-2 py-0.5 rounded border text-xs font-medium" :class="sourceBadgeClass">{{ sourceLabel }}</span>
           </div>
           <div class="bg-slate-50 rounded p-3">
             <p class="text-xs text-slate-500">交易单号</p>
@@ -83,6 +83,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onUnmounted } from 'vue'
 import type { PaymentRecord } from '../types'
+import { getPaymentSourceBadgeClass, getPaymentSourceLabel } from '../utils/payment'
 import AppButton from './ui/AppButton.vue'
 import AppIcon from './ui/AppIcon.vue'
 
@@ -109,16 +110,8 @@ const activePayment = computed(() =>
   props.payments[activeIndex.value] || null
 )
 
-const sourceLabel = computed(() => {
-  if (!activePayment.value) return ''
-  return activePayment.value.source === 'Wechat' ? '微信' : '支付宝'
-})
-const sourceBadgeClass = computed(() => {
-  if (!activePayment.value) return ''
-  return activePayment.value.source === 'Wechat'
-    ? 'bg-green-100 text-green-700'
-    : 'bg-primary-100 text-primary-700'
-})
+const sourceLabel = computed(() => getPaymentSourceLabel(activePayment.value?.source))
+const sourceBadgeClass = computed(() => getPaymentSourceBadgeClass(activePayment.value?.source))
 const refundClass = computed(() => {
   if (!activePayment.value) return ''
   return activePayment.value.refund_amount > 0 ? 'text-red-500' : ''

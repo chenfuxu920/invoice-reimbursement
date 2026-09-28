@@ -22,6 +22,28 @@ export interface MatchResult {
   itinerary_payment_pairs?: ItineraryPaymentPair[]
 }
 
+/// 未归入任何一趟出差的原因分类。与后端 UnassignedReasonCode 一一对应。
+export type UnassignedReasonCode =
+  /// 票据链没找到返程票，凑不成完整往返
+  | 'NoReturnTicket'
+  /// 设定出发城市后，该票据不是从出发城市出发的
+  | 'OriginMismatch'
+  /// 票据与上一程衔接不上
+  | 'ChainBroken'
+  /// 出行/入住/开票日期不在任何一趟区间内
+  | 'DateOutOfRange'
+  /// 市内交通日期能接上，但打车城市不属于该趟
+  | 'CityMismatch'
+  /// 在导出页被手动移出某趟
+  | 'MovedOut'
+
+/// 单张发票未归趟的原因。detail 为可直接展示的中文说明。
+export interface UnassignedReason {
+  invoice_id: string
+  code: UnassignedReasonCode
+  detail: string
+}
+
 /// 一趟出差分组：destination/travelStart/travelEnd 预填自票据，用户可手动修改
 export interface Trip {
   id: string
