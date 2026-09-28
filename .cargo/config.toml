@@ -1,14 +1,5 @@
-[source.crates-io]
-replace-with = 'rsproxy-sparse'
-
-[source.rsproxy]
-registry = "https://rsproxy.cn/crates.io-index"
-
-[source.rsproxy-sparse]
-registry = "sparse+https://rsproxy.cn/index/"
-
-[registries.rsproxy]
-index = "https://rsproxy.cn/crates.io-index"
-
+# 仓库内不替换 crates-io 源：GitHub Actions 的 runner 在境外，走国内镜像
+# （rsproxy）会超时拉不动依赖，导致 publish 随机失败。需要加速的开发者
+# 请在 ~/.cargo/config.toml 里自行配置镜像，不要提交到仓库。
 [net]
 git-fetch-with-cli = true
