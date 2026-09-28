@@ -273,11 +273,14 @@ const travelFacts = computed<FactCell[]>(() => {
       { label: '每晚均价', value: `¥${hd.nightly_rate.toFixed(2)}` },
     ]
   }
-  if (inv.category === 'Train' || inv.category === 'Flight') {
+  if (inv.category === 'Train' || inv.category === 'Flight' || inv.category === 'TicketChange') {
+    // 退票费的出行信息来自备注里的原航班，标签相应改为"原航班"
+    const dateLabel = inv.category === 'TicketChange' ? '原航班日期' : '出行日期'
+    const timeLabel = inv.category === 'TicketChange' ? '原航班时刻' : '出发时刻'
     const route = [inv.departure_city, inv.arrival_city].filter(Boolean).join(' → ')
     return [
-      { label: '出行日期', value: inv.travel_date || '未提取', missing: !inv.travel_date },
-      { label: '出发时刻', value: inv.travel_time || '未提取', missing: !inv.travel_time },
+      { label: dateLabel, value: inv.travel_date || '未提取', missing: !inv.travel_date },
+      { label: timeLabel, value: inv.travel_time || '未提取', missing: !inv.travel_time },
       { label: '出发 / 到达', value: route || '未提取', missing: !route },
     ]
   }

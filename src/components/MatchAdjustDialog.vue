@@ -31,6 +31,7 @@
             <option value="all">全部来源</option>
             <option value="Wechat">微信</option>
             <option value="Alipay">支付宝</option>
+            <option value="Manual">手动补录</option>
           </select>
           <select v-model="sortKey"
                   class="flex-1 min-w-0 input">
@@ -160,9 +161,9 @@
             <div class="flex-1 min-w-0">
               <div class="flex items-center gap-1.5">
                 <p class="text-sm font-medium truncate min-w-0">{{ p.merchant_name }}</p>
-                <span class="shrink-0 text-xs px-1.5 py-0.5 rounded"
-                      :class="p.source === 'Wechat' ? 'bg-green-100 text-green-700' : 'bg-primary-100 text-primary-700'">
-                  {{ p.source === 'Wechat' ? '微信' : '支付宝' }}
+                <span class="shrink-0 text-xs chip border !py-0 !px-1.5"
+                      :class="getPaymentSourceBadgeClass(p.source)">
+                  {{ getPaymentSourceLabel(p.source) }}
                 </span>
                 <span v-if="p.category" class="min-w-0 truncate max-w-[60%] text-xs text-slate-400">{{ p.category }}</span>
               </div>
@@ -203,10 +204,11 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onUnmounted } from 'vue'
-import type { Invoice, PaymentRecord, ItineraryPaymentPair } from '../types'
+import type { Invoice, PaymentRecord, PaymentSource, ItineraryPaymentPair } from '../types'
 import AppButton from './ui/AppButton.vue'
 import AppIcon from './ui/AppIcon.vue'
 import { amountDiffClass } from '../utils/amountDiff'
+import { getPaymentSourceBadgeClass, getPaymentSourceLabel } from '../utils/payment'
 
 type SortKey = 'time-desc' | 'time-asc' | 'amount-desc' | 'amount-asc' | 'diff-asc' | 'time-diff-asc'
 type RefundFilter = 'all' | 'refund' | 'discount' | 'none'
@@ -232,7 +234,7 @@ const selectedIds = ref<Set<string>>(new Set())
 // 行程级配对：itinerary_index → payment_id
 const itineraryPairs = ref<Record<number, string>>({})
 const searchText = ref('')
-const sourceFilter = ref<'all' | 'Wechat' | 'Alipay'>('all')
+const sourceFilter = ref<'all' | PaymentSource>('all')
 const timeStart = ref('')
 const timeEnd = ref('')
 const sortKey = ref<SortKey>('diff-asc')

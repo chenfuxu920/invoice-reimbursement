@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 pub enum PaymentSource {
     Wechat, // 微信
     Alipay, // 支付宝
+    Manual, // 手动补录（账单里不存在的支出，如现金支付 / 纸质收据）
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,5 +77,28 @@ mod tests {
 
         p.amount = -30.0; // 收入/退款方向记录
         assert!(p.is_refund());
+    }
+
+    #[test]
+    fn test_manual_source_serde() {
+        // 前端 BlankPaymentEntryModal 发送的最小 JSON（source 为 "Manual"）
+        let json = r#"{
+            "id": "manual-blank-1",
+            "transaction_id": "M123",
+            "transaction_time": "2026-06-25 10:30:00",
+            "amount": 88.0,
+            "original_amount": 88.0,
+            "refund_amount": 0.0,
+            "discount": 0.0,
+            "merchant_name": "滴滴出行",
+            "source": "Manual",
+            "category": "",
+            "payment_method": "现金"
+        }"#;
+        let p: PaymentRecord = serde_json::from_str(json)
+            .expect("手动补录支付记录应能反序列化，否则 auto_match / manual_match 会直接报错");
+        assert!(matches!(p.source, PaymentSource::Manual));
+        assert!((p.total_value() - 88.0).abs() < 1e-9);
+        assert_eq!(serde_json::to_string(&p.source).unwrap(), "\"Manual\"");
     }
 }

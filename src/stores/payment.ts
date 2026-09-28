@@ -22,6 +22,11 @@ export const usePaymentStore = defineStore('payment', () => {
     payments.value.push(...records)
   }
 
+  /// 手动补录的支付记录（现金/纸质收据等账单中不存在的支出）
+  function addManualPayment(payment: PaymentRecord) {
+    payments.value.push(payment)
+  }
+
   function removePayment(id: string) {
     payments.value = payments.value.filter(p => p.id !== id)
   }
@@ -30,5 +35,5 @@ export const usePaymentStore = defineStore('payment', () => {
     payments.value = []
   }
 
-  return { payments, importWechatBill, importAlipayBill, importBill, removePayment, clearPayments }
+  return { payments, importWechatBill, importAlipayBill, importBill, addManualPayment, removePayment, clearPayments }
 })
