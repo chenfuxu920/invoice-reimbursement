@@ -106,11 +106,11 @@
           <h3 class="font-display text-base font-bold text-amber-800">待调整（{{ matchStore.unassigned.length }}）</h3>
         </div>
         <p class="text-xs text-amber-700 mb-4 leading-relaxed">
-          以下发票已匹配支付记录，但尚未归入任何一趟出差，每行注明了未归入的原因。可移入某趟；票据可「新建出差」。
+          以下发票已匹配支付记录，但尚未归入任何一趟出差，每行注明了未归入的原因。可移入某趟；票据可「新建出差」；确认不需要的发票可直接删除。
         </p>
         <div class="space-y-2">
           <div v-for="m in matchStore.unassigned" :key="m.invoice_id"
-               class="bg-white/80 rounded-xl border border-amber-100 cursor-pointer hover:bg-white hover:shadow-card transition-all"
+               class="group bg-white/80 rounded-xl border border-amber-100 cursor-pointer hover:bg-white hover:shadow-card transition-all"
                @click="openDetail(m.invoice)">
             <div class="flex flex-wrap items-center gap-2 px-4 pt-2.5 pb-1.5 text-sm">
               <span class="w-20 shrink-0 text-xs font-medium chip border" :class="getCategoryBadgeClass(m.invoice.category)">
@@ -128,6 +128,11 @@
                 <option value="" disabled selected>移到出差...</option>
                 <option v-for="t in matchStore.trips" :key="t.id" :value="t.id">出差 {{ t.destination || '未设置' }} {{ t.travelStart }}~{{ t.travelEnd }}</option>
               </select>
+              <button @click.stop="requestDeleteInvoice(m.invoice_id)"
+                      class="w-7 h-7 shrink-0 rounded-lg flex items-center justify-center text-amber-300 hover:text-rose-500 hover:bg-rose-50 transition-all opacity-0 group-hover:opacity-100 focus:opacity-100"
+                      aria-label="删除发票" title="删除发票">
+                <X :size="14" />
+              </button>
             </div>
             <p class="flex items-start gap-1.5 px-4 pb-2.5 text-xs leading-relaxed text-amber-800">
               <HelpCircle :size="13" class="mt-0.5 shrink-0" aria-hidden="true" />
@@ -142,6 +147,16 @@
         :invoice="detailInvoice"
         @close="detailVisible = false"
         @save="handleDetailSave"
+      />
+
+      <!-- 删除待调整发票确认：支付记录是账单事实，只退回未匹配列表，不跟着删 -->
+      <ConfirmDialog
+        :visible="deleteTarget !== null"
+        title="删除发票"
+        :message="deleteMessage"
+        confirm-text="删除"
+        @confirm="confirmDeleteInvoice"
+        @cancel="deleteTarget = null"
       />
 
       <!-- 进入导出页的完整性提示：存在未匹配发票或发票中有未配对行程 -->
@@ -161,7 +176,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { CheckCircle2, AlertTriangle, Package, FileDown, Plus, ClipboardList, HelpCircle } from 'lucide-vue-next'
+import { CheckCircle2, AlertTriangle, Package, FileDown, Plus, ClipboardList, HelpCircle, X } from 'lucide-vue-next'
 import { useMatchStore } from '../stores/match'
 import { useInvoiceStore } from '../stores/invoice'
 import TripCard from '../components/TripCard.vue'
@@ -250,6 +265,38 @@ function isTicket(invoice: Invoice) {
 // 未归入原因取自分趟时的判定；缺失时（后端未返回原因）如实说明未知，不编造
 function reasonText(invoiceId: string): string {
   return matchStore.reasonFor(invoiceId)?.detail || '未记录原因（分趟结果中无此发票的说明）'
+}
+
+// ── 删除待调整发票 ──
+// 语义与匹配页一致：发票彻底删掉，它占用的支付记录还回未匹配列表（支付是账单里的事实）。
+// keepTrips：这张发票本就不在任何一趟里，删它不改变分组，作废趟次只会让用户白重排一遍。
+const deleteTarget = ref<Invoice | null>(null)
+const deleteMessage = computed(() => {
+  if (!deleteTarget.value) return ''
+  const inv = deleteTarget.value
+  const name = inv.seller_name || inv.invoice_number || '未命名'
+  const payments = matchStore.matches.find(m => m.invoice_id === inv.id)?.payments.length ?? 0
+  const tail = payments > 0 ? `其匹配的 ${payments} 笔支付将回到未匹配列表。` : ''
+  return `确定删除发票「${name}」？${tail}此操作不可撤销。`
+})
+
+function requestDeleteInvoice(invoiceId: string) {
+  const inv = matchStore.matches.find(m => m.invoice_id === invoiceId)?.invoice ?? null
+  if (!inv) return
+  deleteTarget.value = inv
+}
+
+function confirmDeleteInvoice() {
+  if (!deleteTarget.value) return
+  const id = deleteTarget.value.id
+  const payments = matchStore.matches.find(m => m.invoice_id === id)?.payments.length ?? 0
+  matchStore.deleteInvoice(id, true)
+  invoiceStore.removeInvoice(id)
+  toast(
+    payments > 0 ? `已删除发票，其 ${payments} 笔支付记录已回到未匹配列表` : '已删除发票',
+    'info'
+  )
+  deleteTarget.value = null
 }
 
 const batchFormInfo = computed(() => {

@@ -176,6 +176,57 @@ describe('matchStore 分趟逻辑', () => {
     expect(store.unassigned).toHaveLength(0)
   })
 
+  it('deleteInvoice(keepTrips) 删待调整发票：只掉这一条，趟次与人工归趟保留', async () => {
+    const store = useMatchStore()
+    invokeMock.mockResolvedValue({
+      trips: [{
+        id: 'trip-1', destination: '上海', travel_start: '2026-05-20', travel_end: '2026-05-22',
+        ticket_ids: ['t1'], invoice_ids: ['t1'],
+      }],
+      unassigned_ids: ['m1', 'm2'],
+      unassigned_reasons: [
+        { invoice_id: 'm1', code: 'DateOutOfRange', detail: '开票日期不在任何一趟区间内' },
+        { invoice_id: 'm2', code: 'DateOutOfRange', detail: '开票日期不在任何一趟区间内' },
+      ],
+    })
+    const matches = [
+      makeMatch('t1', { departure_city: '长沙', arrival_city: '上海', travel_date: '2026-05-20' }),
+      makeMatch('m1', { category: 'Meal' }),
+      makeMatch('m2', { category: 'Meal' }),
+    ]
+    await store.resegment(matches, '')
+    // 人工把 m1 移进这一趟，删除 m2 不该把用户的归趟结果一起作废
+    store.moveToTrip('m1', 'trip-1')
+
+    store.deleteInvoice('m2', true)
+
+    expect(store.matches.map(m => m.invoice_id)).toEqual(['t1', 'm1'])
+    expect(store.trips).toHaveLength(1)
+    expect(store.trips[0].matches.map(m => m.invoice_id)).toEqual(['t1', 'm1'])
+    expect(store.needsSegmentation()).toBe(false)
+    expect(store.unassigned).toHaveLength(0)
+    // 只清掉被删发票自己的原因，其余保留
+    expect(store.reasonFor('m2')).toBeUndefined()
+    expect(store.reasonFor('m1')).toBeUndefined()
+  })
+
+  it('deleteInvoice 默认仍作废趟次（匹配页删除，匹配结果变了需重算）', async () => {
+    const store = useMatchStore()
+    invokeMock.mockResolvedValue({
+      trips: [{
+        id: 'trip-1', destination: '上海', travel_start: '2026-05-20', travel_end: '2026-05-22',
+        ticket_ids: ['t1'], invoice_ids: ['t1'],
+      }],
+      unassigned_ids: ['m1'],
+    })
+    await store.resegment([makeMatch('t1'), makeMatch('m1', { category: 'Meal' })], '')
+
+    store.deleteInvoice('m1')
+
+    expect(store.trips).toHaveLength(0)
+    expect(store.needsSegmentation()).toBe(true)
+  })
+
   it('resegment 记录后端返回的未归趟原因', async () => {
     const store = useMatchStore()
     invokeMock.mockResolvedValue({
