@@ -203,7 +203,10 @@ export const useMatchStore = defineStore('match', () => {
   /// 从匹配页删除一张发票：发票本身从两个列表中消失，但**它占用的支付要还回未匹配列表**
   /// （支付记录是账单里的事实，删发票不该连带删掉钱）。
   /// 与 unmatchInvoice 的区别：那张是把发票退回到"未匹配"等用户重配，这张是彻底删掉。
-  function deleteInvoice(invoiceId: string) {
+  /// @param keepTrips 待调整区的发票本就不属于任何一趟，删掉它不改变任何一趟的分组，
+  ///   此时只清掉它的未归趟原因，保留用户已归趟/已移出的结果（导出页删除走这条）；
+  ///   匹配页删除可能命中趟内发票，匹配结果变了就得让趟次整体作废重算。
+  function deleteInvoice(invoiceId: string, keepTrips = false) {
     const match = matches.value.find(m => m.invoice_id === invoiceId)
     if (match) {
       matches.value = matches.value.filter(m => m.invoice_id !== invoiceId)
@@ -217,6 +220,13 @@ export const useMatchStore = defineStore('match', () => {
         trip.matches.splice(idx, 1)
         trip.ticketIds = trip.ticketIds.filter(id => id !== invoiceId)
       }
+    }
+    if (keepTrips) {
+      // 该发票不在任何一趟里，趟次无需重算；只丢掉它自己的未归趟原因，
+      // 留着会让"待调整"里出现一条指向已删发票的理由。
+      const { [invoiceId]: _dropped, ...rest } = unassignedReasons.value
+      unassignedReasons.value = rest
+      return
     }
     invalidateTrips()
   }
