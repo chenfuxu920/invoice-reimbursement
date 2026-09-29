@@ -6,6 +6,7 @@ pub mod manual;
 pub mod scoring;
 pub mod segment;
 pub mod strategy_selector;
+pub mod water_bill_matcher;
 
 pub use batch::{batch_match, BatchMatchResult};
 pub use batch_optimizer::{BatchMatchOptimizer, BatchMatchResult as OptimizedBatchMatchResult};

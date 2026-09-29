@@ -12,6 +12,9 @@ pub use invoice_type_detector::InvoiceTypeDetector;
 pub mod itinerary_parser;
 pub use itinerary_parser::parse_itinerary_text;
 
+pub mod water_bill_parser;
+pub use water_bill_parser::parse_water_bill_texts;
+
 pub mod dedup;
 pub use dedup::deduplicate_invoices;
 
