@@ -282,6 +282,13 @@ export const useMatchStore = defineStore('match', () => {
     invalidateTrips()
   }
 
+  /// 手动补录的支付记录：直接进未匹配支付列表，与自动匹配产出的候选同一入口，
+  /// 之后确认匹配 / 重新自动匹配都能正常处理它
+  function registerManualPayment(payment: PaymentRecord) {
+    if (unmatchedPayments.value.some(p => p.id === payment.id)) return
+    unmatchedPayments.value = [...unmatchedPayments.value, payment]
+  }
+
   function removePayment(invoiceId: string, paymentId: string) {
     const match = matches.value.find(m => m.invoice_id === invoiceId)
     if (!match) return
@@ -405,6 +412,7 @@ export const useMatchStore = defineStore('match', () => {
     trips, unassigned, unassignedReasons, segmentOrigin, reasonFor,
     needsSegmentation,
     autoMatch, unmatchInvoice, deleteInvoice, manualMatch, removePayment, updateInvoiceCategory,
+    registerManualPayment,
     renderReimbursementHtml, saveReimbursementHtml, clearMatches,
     resegment, moveToTrip, createTripFromTicket, updateMatchInvoice,
     acknowledgeExportGaps, consumeExportAcknowledge,

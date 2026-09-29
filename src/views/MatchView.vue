@@ -227,6 +227,7 @@
       :used-owners="usedOwners"
       @close="handleAdjustClose"
       @confirm="handleManualMatch"
+      @create-payment="handleCreatePayment"
     />
 
     <!-- 发票详情弹窗 -->
@@ -451,6 +452,14 @@ async function handleManualMatch(invoice: Invoice, paymentIds: string[], itinera
   await matchStore.manualMatch(invoice, payments, itineraryPaymentPairs)
   showAdjustDialog.value = false
   adjustingMatch.value = null
+}
+
+// 弹窗内补录的支付记录：落进支付总表与未匹配列表，
+// 这样"重新自动匹配"后它仍在，重新打开弹窗也还能被选中
+function handleCreatePayment(payment: PaymentRecord) {
+  paymentStore.addManualPayment(payment)
+  matchStore.registerManualPayment(payment)
+  toast(`已补录「${payment.merchant_name}」¥${payment.amount.toFixed(2)} 并选中`, 'success')
 }
 
 // 已被其他发票匹配占用的支付：弹窗中显示「已匹配」标志，仍可选择，
