@@ -14,3 +14,15 @@ export interface PaymentRecord {
   category: string
   payment_method: string
 }
+
+/// 补录表单的预填值：调用方按上下文（发票 / 某条行程）填好，用户只改差异部分。
+/// 传入的字段会覆盖该字段的默认值，未传的字段保持默认（时间默认当前时刻、金额默认 0）。
+export interface PaymentDraft {
+  /// datetime-local 值（"YYYY-MM-DDTHH:MM"）
+  time?: string
+  amount?: number
+  merchant_name?: string
+  category?: string
+  payment_method?: string
+  transaction_id?: string
+}

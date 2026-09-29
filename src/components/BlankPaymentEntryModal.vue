@@ -1,16 +1,26 @@
 <template>
-  <div v-if="visible" class="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50" @click.self="$emit('close')">
-    <div class="bg-white/95 rounded-2xl shadow-card-lg animate-scale-in w-[480px] max-h-[85vh] flex flex-col">
+  <!-- 嵌套在匹配弹窗内时：遮罩更深一档，面板改为不透明——否则下层弹窗的文字会透过表单，
+       两层字叠在一起既难读也显得没做完 -->
+  <div v-if="visible" class="fixed inset-0 flex items-center justify-center"
+       :class="[nested ? 'bg-slate-900/55 z-[60]' : 'bg-slate-900/40 z-50']"
+       @click.self="$emit('close')">
+    <div class="rounded-2xl shadow-card-lg animate-scale-in w-[480px] max-h-[85vh] flex flex-col"
+         :class="nested ? 'bg-white' : 'bg-white/95'">
       <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0">
-        <h2 class="text-base font-semibold text-slate-800">手动添加支付记录</h2>
+        <h2 class="text-base font-semibold text-slate-800">{{ title }}</h2>
         <button class="text-slate-400 hover:text-slate-600" aria-label="关闭" @click="$emit('close')">
           <AppIcon name="x" :size="16" />
         </button>
       </div>
 
       <div class="flex-1 overflow-auto px-5 py-4">
-        <p class="text-xs text-slate-500 mb-3">
-          账单里查不到的支出（现金支付、纸质收据、公司垫付等）在此补录，填写后与发票一同参与自动匹配与报销导出。
+        <p class="text-xs text-slate-500 mb-3">{{ description }}</p>
+
+        <!-- 调用方上下文：补录后将落到哪张发票 / 哪条行程（嵌套在匹配弹窗里时给出） -->
+        <p v-if="context" class="flex items-start gap-1.5 mb-3 text-xs leading-relaxed text-primary-700
+                  bg-primary-50 border border-primary-100 rounded-lg px-2.5 py-1.5">
+          <AppIcon name="link" :size="13" class="mt-0.5 shrink-0" />
+          <span>{{ context }}</span>
         </p>
 
         <div class="grid grid-cols-2 gap-3">
@@ -65,11 +75,26 @@
 
 <script setup lang="ts">
 import { ref, reactive, watch, computed, onUnmounted } from 'vue'
-import type { PaymentRecord } from '../types'
+import type { PaymentRecord, PaymentDraft } from '../types'
 import AppButton from './ui/AppButton.vue'
 import AppIcon from './ui/AppIcon.vue'
 
-const props = defineProps<{ visible: boolean }>()
+const props = withDefaults(defineProps<{
+  visible: boolean
+  /// 标题（匹配弹窗内嵌时说清是"为这张发票补录"，避免用户以为在新建别的）
+  title?: string
+  description?: string
+  /// 补录结果的落点提示，如「保存后将自动匹配到 行程#2 滴滴出行」
+  context?: string
+  /// 嵌套在另一个弹窗内时抬高遮罩层级（父弹窗同为 z-50，需靠 DOM 顺序之外的显式层级）
+  nested?: boolean
+  /// 按上下文预填的字段，省去用户从发票里抄一遍
+  defaults?: PaymentDraft
+}>(), {
+  title: '手动添加支付记录',
+  description: '账单里查不到的支出（现金支付、纸质收据、公司垫付等）在此补录，填写后与发票一同参与自动匹配与报销导出。',
+})
+
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'save', payment: PaymentRecord): void
@@ -146,14 +171,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 watch(() => props.visible, (v) => {
   if (!v) return
   saveError.value = ''
-  form.transaction_id = ''
-  form.time = nowLocalInput()
-  form.amount = 0
+  const d = props.defaults
+  form.transaction_id = d?.transaction_id ?? ''
+  form.time = d?.time || nowLocalInput()
+  form.amount = d?.amount ?? 0
   form.original_amount = 0
   form.refund_amount = 0
   form.discount = 0
-  form.merchant_name = ''
-  form.category = ''
-  form.payment_method = ''
+  form.merchant_name = d?.merchant_name ?? ''
+  form.category = d?.category ?? ''
+  form.payment_method = d?.payment_method ?? ''
 })
 </script>

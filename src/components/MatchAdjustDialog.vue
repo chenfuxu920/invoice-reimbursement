@@ -24,6 +24,17 @@
           <input v-model="searchText" type="text" placeholder="搜索商户名、交易号..."
                  class="w-full input" />
         </div>
+        <!-- 就地补录：搜不到、或这笔支出账单里根本没有时，在此补一条后直接进入匹配，
+             不必退回收集页重新走一遍流程。虚线样式刻意区别于上方筛选控件，避免被当成过滤器 -->
+        <button ref="createBtnRef" type="button" @click="openCreatePayment"
+                class="w-full mb-2 flex items-center gap-1.5 rounded-xl border border-dashed border-slate-300
+                       px-3 py-2 text-xs text-slate-500 transition-all duration-200
+                       hover:border-primary-400 hover:bg-primary-50 hover:text-primary-700
+                       focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-4 focus-visible:ring-primary-500/15">
+          <AppIcon name="plus" :size="14" class="shrink-0" />
+          <span class="shrink-0 font-medium text-slate-700">补录支付</span>
+          <span class="truncate">{{ createHint }}</span>
+        </button>
         <!-- 来源 + 排序 -->
         <div class="flex gap-2 mb-2">
           <select v-model="sourceFilter"
@@ -149,7 +160,9 @@
               </span>
             </div>
           </div>
-          <div v-if="filteredPayments.length === 0" class="text-center py-4 text-sm text-slate-400">无可用支付记录</div>
+          <div v-if="filteredPayments.length === 0" class="text-center py-4 text-sm text-slate-400">
+            无可用支付记录，可在上方「补录支付」
+          </div>
         </div>
 
         <!-- 普通勾选列表（无行程单时） -->
@@ -190,7 +203,9 @@
             </span>
             <span v-else-if="currentPaymentIds.has(p.id)" class="shrink-0 text-xs text-primary-500">当前匹配</span>
           </label>
-          <div v-if="filteredPayments.length === 0" class="text-center py-4 text-sm text-slate-400">无匹配结果</div>
+          <div v-if="filteredPayments.length === 0" class="text-center py-4 text-sm text-slate-400">
+            无匹配结果，可清除过滤或在上方「补录支付」
+          </div>
         </div>
       </div>
       <!-- 按钮区（固定底部，始终可见） -->
@@ -199,14 +214,26 @@
         <AppButton variant="primary" :disabled="!canConfirm" @click="confirmMatch">确认匹配</AppButton>
       </div>
     </div>
+
+    <!-- 补录表单（嵌套）：保存后新记录立即进入候选并被选中，无需退回收集页 -->
+    <BlankPaymentEntryModal
+      :visible="showCreatePayment"
+      nested
+      title="补录支付记录"
+      :context="createContext"
+      :defaults="createDefaults"
+      @close="showCreatePayment = false"
+      @save="handleCreatedPayment"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onUnmounted } from 'vue'
-import type { Invoice, PaymentRecord, PaymentSource, ItineraryPaymentPair } from '../types'
+import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
+import type { Invoice, PaymentRecord, PaymentDraft, PaymentSource, ItineraryPaymentPair } from '../types'
 import AppButton from './ui/AppButton.vue'
 import AppIcon from './ui/AppIcon.vue'
+import BlankPaymentEntryModal from './BlankPaymentEntryModal.vue'
 import { amountDiffClass } from '../utils/amountDiff'
 import { getPaymentSourceBadgeClass, getPaymentSourceLabel } from '../utils/payment'
 
@@ -228,6 +255,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'confirm', invoice: Invoice, paymentIds: string[], itineraryPaymentPairs: ItineraryPaymentPair[]): void
+  /// 弹窗内补录的支付记录，交给外层落库（支付记录是账单事实，不能只活在弹窗里）
+  (e: 'create-payment', payment: PaymentRecord): void
 }>()
 
 const selectedIds = ref<Set<string>>(new Set())
@@ -246,15 +275,22 @@ const categoryFilter = ref('all')
 const paymentMethodFilter = ref('all')
 const refundFilter = ref<RefundFilter>('all')
 
+// ── 弹窗内补录支付记录 ──
+// 记录同时留给外层落库（emit）与本地候选池，本地那份保证"保存后立刻可见并选中"，
+// 不依赖外层 store 回流刷新 props 的时序
+const showCreatePayment = ref(false)
+const createdPayments = ref<PaymentRecord[]>([])
+const createBtnRef = ref<HTMLButtonElement | null>(null)
+
 const currentPaymentIds = computed(() => new Set(props.currentPayments.map(p => p.id)))
 
 const hasItineraries = computed(() => (props.invoice?.itineraries.length ?? 0) > 0)
 
 const allPayments = computed(() => {
-  // 按支付 id 去重：候选池 = 当前匹配 + 未匹配 + 已被其他发票占用（可选抢占）
+  // 按支付 id 去重：候选池 = 当前匹配 + 未匹配 + 已被其他发票占用（可选抢占） + 本次弹窗内补录
   const seen = new Set<string>()
   const merged: PaymentRecord[] = []
-  for (const p of [...props.currentPayments, ...props.availablePayments, ...(props.usedPayments || [])]) {
+  for (const p of [...props.currentPayments, ...props.availablePayments, ...(props.usedPayments || []), ...createdPayments.value]) {
     if (seen.has(p.id)) continue
     seen.add(p.id)
     merged.push(p)
@@ -265,6 +301,97 @@ const allPayments = computed(() => {
 /// 支付是否已被其他发票匹配占用
 function isUsedByOther(p: PaymentRecord): boolean {
   return !!props.usedOwners?.[p.id]
+}
+
+// ── 就地补录：预填与落点 ──
+
+/// 补录的落点行程：取第一条尚未配对的行程（按行程单顺序），连续补录时自然逐条推进；
+/// 全部配对后返回 null，此时新记录只进候选列表，由用户自己挑行程
+const createTargetItinerary = computed<number | null>(() => {
+  if (!hasItineraries.value) return null
+  const total = props.invoice?.itineraries.length ?? 0
+  for (let i = 0; i < total; i++) {
+    if (!itineraryPairs.value[i]) return i
+  }
+  return null
+})
+
+/// 预填：商户名 / 金额 / 时间都从当前上下文抄，用户只改对不上的部分
+const createDefaults = computed<PaymentDraft>(() => {
+  const inv = props.invoice
+  const idx = createTargetItinerary.value
+  const itin = idx != null ? inv?.itineraries[idx] : undefined
+  const year = inv?.date?.slice(0, 4) || inv?.travel_date?.slice(0, 4) || String(new Date().getFullYear())
+  if (itin) {
+    return {
+      merchant_name: itin.provider || inv?.seller_name || '',
+      amount: itin.amount,
+      time: toDateTimeLocal(itin.date_time, year),
+    }
+  }
+  return {
+    merchant_name: inv?.seller_name || '',
+    amount: inv?.amount ?? 0,
+    time: toDateTimeLocal(inv?.travel_date || inv?.date || '', year),
+  }
+})
+
+/// 表单里的落点说明：让用户在保存前就知道这条记录会配到哪里
+const createContext = computed(() => {
+  const inv = props.invoice
+  const idx = createTargetItinerary.value
+  if (idx != null) {
+    const it = inv?.itineraries[idx]
+    return `保存后自动配对到 ${it?.provider || '未知'} · ${it?.pickup || '?'} → ${it?.dropoff || '?'} · ¥${(it?.amount ?? 0).toFixed(2)}`
+  }
+  if (hasItineraries.value) return '保存后加入候选列表，需在下拉框里手动配对到某条行程'
+  return `保存后自动匹配到本张发票「${inv?.invoice_number || inv?.seller_name || '当前发票'}」`
+})
+
+/// 补录入口行内的落点预览（比表单里的一句话更短，用于常驻可见）
+const createHint = computed(() => {
+  const idx = createTargetItinerary.value
+  if (idx != null) {
+    const it = props.invoice?.itineraries[idx]
+    return `账单里没有这笔？保存后自动配对到 行程#${idx + 1} · ${it?.provider || '未知'}`
+  }
+  return hasItineraries.value
+    ? '账单里没有这笔？保存后在列表里手动配对'
+    : '账单里没有这笔？保存后直接匹配本张发票'
+})
+
+/** 把发票/行程的时间文本转成 datetime-local 的初值；行程单常缺年份，用发票日期的年份补齐 */
+function toDateTimeLocal(raw: string, fallbackYear: string): string {
+  const s = (raw || '').trim()
+  if (!s) return ''
+  const hasYear = /^\d{4}-/.test(s)
+  const year = hasYear ? s.slice(0, 4) : fallbackYear
+  const rest = hasYear ? s.slice(5) : s
+  const m = /^(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2}))?/.exec(rest)
+  if (!m || !/^\d{4}$/.test(year)) return ''
+  const [, mm, dd, hh = '00', mi = '00'] = m
+  return `${year}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh.padStart(2, '0')}:${mi.padStart(2, '0')}`
+}
+
+function openCreatePayment() {
+  showCreatePayment.value = true
+}
+
+function handleCreatedPayment(payment: PaymentRecord) {
+  showCreatePayment.value = false
+  createdPayments.value = [...createdPayments.value, payment]
+  emit('create-payment', payment)
+  const idx = createTargetItinerary.value
+  // 补录的记录可能落在当前过滤条件之外（金额差得多、时间不在区间内），
+  // 留着过滤会得到"保存了却看不见也没选中"的错觉，所以先复位过滤再自动选中
+  clearFilters()
+  if (idx != null) {
+    setItineraryPair(idx, payment.id)
+  } else {
+    selectedIds.value = new Set([...selectedIds.value, payment.id])
+  }
+  // 焦点回到入口，连续补录多条行程时可直接再点一次
+  void nextTick(() => createBtnRef.value?.focus())
 }
 
 const availableCategories = computed(() => {
@@ -502,6 +629,8 @@ function parseTimeToMs(t: string): number | null {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  // 补录表单开着时，Esc 归它（关表单），否则一次按键会把两层弹窗一起关掉
+  if (showCreatePayment.value) return
   if (e.key === 'Escape' && props.visible) emit('close')
 }
 
@@ -539,6 +668,10 @@ watch(() => props.visible, (v) => {
     categoryFilter.value = 'all'
     paymentMethodFilter.value = 'all'
     refundFilter.value = 'all'
+  } else {
+    // 记录已交给外层落库，本地副本不再需要；下次打开时它们从候选池走
+    showCreatePayment.value = false
+    createdPayments.value = []
   }
 })
 
