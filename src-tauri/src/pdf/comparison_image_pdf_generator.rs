@@ -599,6 +599,27 @@ fn stroke_line(
     )
 }
 
+/// 右下角页码（`第1页/共5页`）。
+/// 基线压在底部标注条内（5mm，低于水单图片/正文下边界），右边距 8mm 与版心对齐，
+/// 右对齐按字体实际宽度反推起点，保证末字贴住右边距。
+fn draw_page_number(
+    doc: &mut lopdf::Document,
+    page_id: ObjectId,
+    font: &cjk_font::CjkFont,
+    current: usize,
+    total: usize,
+) -> Result<(), Box<dyn Error>> {
+    let label = format!("第{current}页/共{total}页");
+    let size = 10.0;
+    let x = PAGE_W - 8.0 * MM - cjk_font::text_width(font, &label, size);
+    let y = 5.0 * MM;
+    append_content(
+        doc,
+        page_id,
+        &cjk_font::text_content(font, &label, size, x, y),
+    )
+}
+
 fn draw_blank(
     doc: &mut lopdf::Document,
     page_id: ObjectId,
@@ -857,6 +878,7 @@ pub fn generate_comparison_image_pdf(
     let mut specs: Vec<PageSpec> = Vec::new();
     let mut chars: BTreeSet<char> = BTreeSet::new();
     chars.extend("微信支付宝单号：，。发票金额实报（此处粘贴纸质票据）行程序号支付、合计".chars());
+    chars.extend("第页/共".chars()); // 页码文字
     chars.extend('0'..='9');
 
     for result in ordered {
@@ -1018,6 +1040,14 @@ pub fn generate_comparison_image_pdf(
                 )?;
             }
         }
+    }
+
+    // 页码统一在全部页生成完之后追加：页数以最终页树为准，避免漏页/错号
+    let pages = doc.get_pages();
+    let total_pages = pages.len();
+    for (i, (_, page_id)) in pages.into_iter().enumerate() {
+        register_font(&mut doc, page_id, &font)?;
+        draw_page_number(&mut doc, page_id, &font, i + 1, total_pages)?;
     }
 
     doc.save(output_path)?;
