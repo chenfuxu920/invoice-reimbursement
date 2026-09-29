@@ -129,15 +129,16 @@
                 <option value="" disabled selected>移到出差...</option>
                 <option v-for="t in matchStore.trips" :key="t.id" :value="t.id">出差 {{ t.destination || '未设置' }} {{ t.travelStart }}~{{ t.travelEnd }}</option>
               </select>
+            </div>
+            <!-- 原因行长度固定，删除按钮锚在这一行的右侧，不会被上方内容换行挤走 -->
+            <p class="flex items-start gap-1.5 px-4 pb-2.5 text-xs leading-relaxed text-amber-800">
+              <HelpCircle :size="13" class="mt-0.5 shrink-0" aria-hidden="true" />
+              <span class="min-w-0 flex-1">未归入原因：{{ reasonText(m.invoice_id) }}</span>
               <button @click.stop="requestDeleteInvoice(m.invoice_id)"
-                      class="w-7 h-7 shrink-0 rounded-lg flex items-center justify-center text-amber-300 hover:text-rose-500 hover:bg-rose-50 transition-all opacity-0 group-hover:opacity-100 focus:opacity-100"
+                      class="mt-1 w-7 h-7 shrink-0 rounded-lg flex items-center justify-center text-amber-300 hover:text-rose-500 hover:bg-rose-50 transition-all opacity-0 group-hover:opacity-100 focus:opacity-100"
                       aria-label="删除发票" title="删除发票">
                 <X :size="14" />
               </button>
-            </div>
-            <p class="flex items-start gap-1.5 px-4 pb-2.5 text-xs leading-relaxed text-amber-800">
-              <HelpCircle :size="13" class="mt-0.5 shrink-0" aria-hidden="true" />
-              <span>未归入原因：{{ reasonText(m.invoice_id) }}</span>
             </p>
           </div>
         </div>
