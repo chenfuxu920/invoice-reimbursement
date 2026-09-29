@@ -11,6 +11,7 @@ pub mod form_xlsx_generator;
 pub mod image_embedder;
 pub mod invoice_pipeline;
 pub mod text_extractor;
+pub mod water_bill;
 mod xlsx_autofit;
 
 pub use comparison_xlsx_generator::generate_comparison_xlsx;

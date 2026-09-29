@@ -38,6 +38,7 @@ fn find_insurance_pdf() -> Option<String> {
 
 fn make_match(pdf: &str) -> MatchResult {
     let invoice = Invoice {
+        water_bills: Vec::new(),
         id: "inv1".to_string(),
         invoice_number: "123".to_string(),
         amount: 20.0,

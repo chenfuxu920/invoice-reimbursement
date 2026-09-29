@@ -378,9 +378,15 @@ export const useMatchStore = defineStore('match', () => {
   }
 
   // 就地更新 match 中的发票（趟内/待调整引用同一 MatchResult 对象，自动同步）
+  // 未匹配发票不在 matches 里，单独同步它的副本，否则改了水单/类别后仍是旧对象
   function updateMatchInvoice(updated: Invoice) {
     for (const m of matches.value) {
       if (m.invoice_id === updated.id) m.invoice = updated
+    }
+    if (unmatchedInvoices.value.some(i => i.id === updated.id)) {
+      unmatchedInvoices.value = unmatchedInvoices.value.map(i =>
+        i.id === updated.id ? updated : i,
+      )
     }
   }
 

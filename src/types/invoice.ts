@@ -46,6 +46,8 @@ export interface Invoice {
   source: InvoiceSource
   itineraries: Itinerary[]
   itinerary_file?: string | null
+  /// 水单文件（住宿超过 1 晚需补充的付款水单，图片或 PDF 的绝对路径，可多份）
+  water_bills?: string[]
   remarks?: string
   hotel_detail?: HotelDetail | null
   // NEW

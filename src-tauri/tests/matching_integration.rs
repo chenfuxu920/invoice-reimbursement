@@ -13,6 +13,7 @@ use invoice_reimbursement_lib::pdf::form_builder::build_reimbursement_form;
 
 fn make_invoice(id: &str, amount: f64, category: InvoiceCategory) -> Invoice {
     Invoice {
+        water_bills: Vec::new(),
         id: id.to_string(),
         invoice_number: format!("INV-{}", id),
         amount,
@@ -35,6 +36,7 @@ fn make_invoice(id: &str, amount: f64, category: InvoiceCategory) -> Invoice {
 
 fn make_city_transport_invoice(id: &str, amount: f64) -> Invoice {
     Invoice {
+        water_bills: Vec::new(),
         id: id.to_string(),
         invoice_number: format!("INV-{}", id),
         amount,

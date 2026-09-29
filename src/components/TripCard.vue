@@ -291,6 +291,7 @@
                   <span class="text-slate-400 shrink-0">{{ row.m.invoice.travel_date || row.m.invoice.date }}</span>
                   <span class="font-semibold text-slate-800 shrink-0 tabular-nums">¥{{ row.m.invoice.amount.toFixed(2) }}</span>
                   <span class="text-primary-600 text-xs shrink-0">详情</span>
+                  <WaterBillManager compact :invoice="row.m.invoice" @save="(bills) => handleWaterBillSave({ ...row.m.invoice, water_bills: bills })" />
                   <select :value="trip.id" @click.stop @change="handleMoveInvoice(row.m.invoice_id, ($event.target as HTMLSelectElement).value)"
                           class="input-sm !w-auto shrink-0 cursor-pointer">
                     <option v-for="t in otherTrips" :key="t.id" :value="t.id">出差 {{ t.destination || '未设置' }} {{ t.travelStart }}~{{ t.travelEnd }}</option>
@@ -334,6 +335,7 @@
       :invoice="detailInvoice"
       @close="detailVisible = false"
       @save="handleDetailSave"
+      @water-bill-save="handleWaterBillSave"
     />
   </div>
 </template>
@@ -348,6 +350,7 @@ import DonutChart from './ui/DonutChart.vue'
 import ReimbursementForm from './ReimbursementForm.vue'
 import ExportButton from './ExportButton.vue'
 import InvoiceDetailModal from './InvoiceDetailModal.vue'
+import WaterBillManager from './WaterBillManager.vue'
 import { useMatchStore } from '../stores/match'
 import { useInvoiceStore } from '../stores/invoice'
 import { toast } from '../composables/toast'
@@ -667,6 +670,12 @@ function handleDetailSave(updated: Invoice) {
   detailVisible.value = false
   // 发票金额/类别可能变化，立即重算可报销金额
   refreshReimbursable()
+}
+
+/// 水单增删：不影响金额，只同步数据并保持详情弹窗打开
+function handleWaterBillSave(updated: Invoice) {
+  matchStore.updateMatchInvoice(updated)
+  invoiceStore.updateInvoice(updated)
 }
 
 async function togglePreview() {

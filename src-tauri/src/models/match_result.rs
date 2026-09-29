@@ -65,6 +65,7 @@ mod tests {
 
     fn make_invoice(id: &str) -> Invoice {
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: String::new(),
             amount: 100.0,

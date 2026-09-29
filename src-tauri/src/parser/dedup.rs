@@ -40,6 +40,7 @@ mod tests {
 
     fn make_invoice(id: &str, number: &str, amount: f64, seller: &str) -> Invoice {
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: number.to_string(),
             amount,
@@ -139,6 +140,7 @@ mod tests {
         // 不同日期不应被去重
         let mut invoices = vec![
             Invoice {
+                water_bills: Vec::new(),
                 id: "1".to_string(),
                 invoice_number: String::new(),
                 amount: 100.0,
@@ -158,6 +160,7 @@ mod tests {
                 travel_time: None,
             },
             Invoice {
+                water_bills: Vec::new(),
                 id: "2".to_string(),
                 invoice_number: String::new(),
                 amount: 100.0,

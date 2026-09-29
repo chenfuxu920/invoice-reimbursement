@@ -1,0 +1,57 @@
+import { open } from '@tauri-apps/plugin-dialog'
+import { invoke } from '@tauri-apps/api/core'
+
+/// 水单可选格式：银行/第三方支付导出的水单可能是图片也可能是 PDF
+export const WATER_BILL_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'bmp', 'tiff']
+
+export type WaterBillStatus = 'loading' | 'ready' | 'error'
+
+export interface WaterBillPreview {
+  path: string
+  name: string
+  /// 渲染出的每一页（data URI），未就绪时为空
+  pages: string[]
+  status: WaterBillStatus
+  error?: string
+}
+
+/// 取路径最后一段作为文件名（兼容 Windows 反斜杠）
+export function fileNameOf(path: string): string {
+  const parts = path.replace(/\\/g, '/').split('/')
+  return parts[parts.length - 1] || path
+}
+
+/// 打开文件选择器挑选水单文件，用户取消时返回空数组
+export async function pickWaterBillFiles(): Promise<string[]> {
+  const picked = await open({
+    multiple: true,
+    filters: [{ name: '水单文件', extensions: WATER_BILL_EXTENSIONS }],
+  })
+  if (!picked) return []
+  return Array.isArray(picked) ? picked : [picked]
+}
+
+/// 逐个渲染水单预览（图片直接给原图，PDF 渲成每页图片），单个失败不影响其余文件
+export async function renderWaterBillPreviews(paths: string[]): Promise<WaterBillPreview[]> {
+  const items: WaterBillPreview[] = paths.map(path => ({
+    path,
+    name: fileNameOf(path),
+    pages: [],
+    status: 'loading',
+  }))
+  await Promise.all(items.map(async item => {
+    try {
+      const pages: string[] = await invoke('render_pdf_preview', { filePath: item.path })
+      if (!pages.length) throw new Error('没有可预览的内容')
+      item.pages = pages
+      item.status = 'ready'
+    } catch (e) {
+      item.status = 'error'
+      item.error = e instanceof Error ? e.message : String(e)
+    }
+  }))
+  return items
+}
+
+export const readyPaths = (files: WaterBillPreview[]): string[] =>
+  files.filter(f => f.status === 'ready').map(f => f.path)

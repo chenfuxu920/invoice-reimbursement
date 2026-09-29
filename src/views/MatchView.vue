@@ -88,6 +88,7 @@
                       :class="getCategoryBadgeClass(inv.category)">
                 <option v-for="(label, key) in CATEGORY_LABELS" :key="key" :value="key">{{ label }}</option>
               </select>
+              <WaterBillManager compact :invoice="inv" @save="(bills) => handleWaterBillSave({ ...inv, water_bills: bills })" />
               <AppButton variant="primary" size="sm" @click.stop="startManualMatch(inv)">
                 <Wand2 :size="13" /> 手动匹配
               </AppButton>
@@ -129,6 +130,7 @@
           @update-category="handleUpdateCategory"
           @remove-payment="handleRemovePayment"
           @delete-invoice="requestDeleteInvoice"
+          @water-bill-save="(bills) => handleWaterBillSave({ ...m.invoice, water_bills: bills })"
         />
       </div>
       <p v-else class="card px-4 py-3 text-xs text-slate-400">「{{ activeCategoryLabel }}」类别下暂无已匹配项</p>
@@ -233,6 +235,7 @@
       :invoice="viewingInvoice"
       @close="showInvoiceDetail = false"
       @save="handleDetailSave"
+      @water-bill-save="handleWaterBillSave"
     />
 
     <!-- 支付详情弹窗 -->
@@ -267,6 +270,7 @@ import { listen } from '@tauri-apps/api/event'
 import MatchAdjustDialog from '../components/MatchAdjustDialog.vue'
 import InvoiceDetailModal from '../components/InvoiceDetailModal.vue'
 import PaymentDetailModal from '../components/PaymentDetailModal.vue'
+import WaterBillManager from '../components/WaterBillManager.vue'
 import type { Invoice, MatchResult, PaymentRecord, InvoiceCategory, ItineraryPaymentPair } from '../types'
 import { CATEGORY_LABELS } from '../types/invoice'
 import { getCategoryBadgeClass, getCategoryIcon, getCategoryLabel } from '../utils/category'
@@ -488,6 +492,13 @@ async function handleDetailSave(updated: Invoice) {
   showInvoiceDetail.value = false
   // 自动重新匹配
   await matchStore.autoMatch(invoiceStore.invoices, paymentStore.payments)
+}
+
+/// 水单增删：不改变匹配关系，故不重新 autoMatch，但要同步 MatchResult 里那份发票，
+/// 否则导出对照单时拿到的还是没有水单的旧对象
+function handleWaterBillSave(updated: Invoice) {
+  invoiceStore.updateInvoice(updated)
+  matchStore.updateMatchInvoice(updated)
 }
 
 function handleViewPayment(match: MatchResult, payment?: PaymentRecord) {

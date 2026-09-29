@@ -18,6 +18,7 @@ fn make_hotel_match(
     let check_in_date = NaiveDate::parse_from_str(check_in, "%Y-%m-%d").unwrap();
     let check_out_date = NaiveDate::parse_from_str(check_out, "%Y-%m-%d").unwrap();
     let invoice = Invoice {
+        water_bills: Vec::new(),
         id: id.to_string(),
         invoice_number: format!("INV-{}", id),
         amount,
@@ -81,6 +82,7 @@ fn make_transport_match(
     seller: &str,
 ) -> MatchResult {
     let invoice = Invoice {
+        water_bills: Vec::new(),
         id: id.to_string(),
         invoice_number: format!("INV-{}", id),
         amount,

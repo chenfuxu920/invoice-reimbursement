@@ -298,6 +298,7 @@ fn build_invoice_from_cells(
     eprintln!("  [cell] invoice built: seller={seller}, amount={amount}, item={item_name}, no={invoice_number}, date={date}, cat={category:?}");
 
     Ok(Invoice {
+        water_bills: Vec::new(),
         id: uuid::Uuid::new_v4().to_string(),
         invoice_number,
         seller_name: seller,
@@ -973,6 +974,7 @@ pub fn pair_invoices_with_itineraries(
             // 没有匹配的发票，创建一张虚拟发票
             let id = uuid::Uuid::new_v4().to_string();
             invoices.push(Invoice {
+                water_bills: Vec::new(),
                 id,
                 invoice_number: String::new(),
                 amount: doc.total_amount,

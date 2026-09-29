@@ -224,6 +224,7 @@ mod tests {
 
     fn make_invoice(id: &str, amount: f64) -> Invoice {
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: format!("INV-{}", id),
             amount,
@@ -262,6 +263,7 @@ mod tests {
 
     fn make_invoice_at(id: &str, amount: f64, date: &str) -> Invoice {
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: format!("INV-{}", id),
             amount,
