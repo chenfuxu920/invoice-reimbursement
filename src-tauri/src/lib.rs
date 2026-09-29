@@ -155,13 +155,102 @@ async fn batch_recognize(
     ))
 }
 
+// 水单识别：OCR + 解析出入住区间、金额、酒店名
+// 单个文件失败不影响其余，返回带 error 字段的条目让界面展示
+#[tauri::command]
+async fn recognize_water_bills(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    file_paths: Vec<String>,
+) -> Result<Vec<models::water_bill::WaterBill>, String> {
+    let mut engine = state.ocr_engine.lock().await;
+    let app2 = app.clone();
+    let total = file_paths.len();
+    let mut out = Vec::with_capacity(total);
+    for (i, path) in file_paths.iter().enumerate() {
+        let _ = app2.emit(
+            "water-bill-progress",
+            serde_json::json!({ "index": i, "total": total, "fileName": file_name_of(path) }),
+        );
+        let name = file_name_of(path);
+        let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let texts = if is_image_path(path) {
+                engine.recognize_image(path).map(|r| r.texts)
+            } else {
+                invoice_pipeline::extract_text_with_coords_or_fallback(path, &mut engine)
+            };
+            match texts {
+                Ok(items) if !items.is_empty() => {
+                    Ok(parser::water_bill_parser::parse_water_bill_texts(&items, &name, path))
+                }
+                Ok(_) => Err("未从文件里识别出任何文字".to_string()),
+                Err(e) => Err(e),
+            }
+        }));
+        match parsed {
+            Ok(Ok(bill)) => out.push(bill),
+            Ok(Err(e)) => out.push(failed_water_bill(path, &name, e)),
+            Err(_) => out.push(failed_water_bill(
+                path,
+                &name,
+                "解析过程出错".to_string(),
+            )),
+        }
+    }
+    Ok(out)
+}
+
+// 水单 ↔ 住宿发票匹配（纯函数，不落盘；返回带匹配结果的水单）
+#[tauri::command]
+async fn match_water_bills(
+    water_bills: Vec<models::water_bill::WaterBill>,
+    invoices: Vec<Invoice>,
+) -> Result<Vec<models::water_bill::WaterBill>, String> {
+    let mut bills = water_bills;
+    matching::water_bill_matcher::match_water_bills(&mut bills, &invoices);
+    Ok(bills)
+}
+
+fn file_name_of(path: &str) -> String {
+    path.rsplit(['\\', '/']).next().unwrap_or(path).to_string()
+}
+
+fn is_image_path(path: &str) -> bool {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "bmp" | "tiff")
+}
+
+fn failed_water_bill(path: &str, name: &str, error: String) -> models::water_bill::WaterBill {
+    models::water_bill::WaterBill {
+        id: uuid::Uuid::new_v4().to_string(),
+        path: path.to_string(),
+        name: name.to_string(),
+        hotel_name: None,
+        guest_name: None,
+        room_number: None,
+        check_in: None,
+        check_out: None,
+        nights: None,
+        total_amount: None,
+        date_source: Default::default(),
+        confidence: 0.0,
+        matched_invoice_id: None,
+        match_level: Default::default(),
+        match_reason: None,
+        error: Some(error),
+    }
+}
+
 // 行程单识别与解析命令
 #[tauri::command]
 async fn recognize_itinerary(
     state: tauri::State<'_, AppState>,
     file_path: String,
-) -> Result<Vec<Itinerary>, String> {
-    let mut engine = state.ocr_engine.lock().await;
+) -> Result<Vec<Itinerary>, String> {    let mut engine = state.ocr_engine.lock().await;
 
     let texts = invoice_pipeline::extract_text_with_coords_or_fallback(&file_path, &mut engine)?;
 
@@ -802,6 +891,8 @@ pub fn run() {
             recognize_invoice,
             batch_recognize,
             recognize_itinerary,
+            recognize_water_bills,
+            match_water_bills,
             import_wechat_bill,
             import_alipay_bill,
             import_bill,

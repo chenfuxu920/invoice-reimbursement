@@ -47,6 +47,12 @@
       </div>
     </section>
 
+    <!-- 水单自动绑定：住宿发票超过 1 晚需补水单，放在待处理队列正上方，
+         处理发票时顺手就能把水单归位，不必等到导出前才发现缺件 -->
+    <section v-if="hasHotelInvoices" class="mt-5">
+      <WaterBillAutoBindPanel :invoices="pageInvoices" @apply="handleWaterBillApply" />
+    </section>
+
     <!-- 未匹配发票：置顶为待处理队列，先处理完再导出 -->
     <section v-if="matchStore.unmatchedInvoices.length" ref="pendingSection" class="mt-5">
       <!-- 类别筛选后本类别已无待处理项：降级为一行中性说明，不占用警示位 -->
@@ -272,6 +278,7 @@ import MatchAdjustDialog from '../components/MatchAdjustDialog.vue'
 import InvoiceDetailModal from '../components/InvoiceDetailModal.vue'
 import PaymentDetailModal from '../components/PaymentDetailModal.vue'
 import WaterBillManager from '../components/WaterBillManager.vue'
+import WaterBillAutoBindPanel from '../components/WaterBillAutoBindPanel.vue'
 import type { Invoice, MatchResult, PaymentRecord, InvoiceCategory, ItineraryPaymentPair } from '../types'
 import { CATEGORY_LABELS } from '../types/invoice'
 import { getCategoryBadgeClass, getCategoryIcon, getCategoryLabel } from '../utils/category'
@@ -294,6 +301,8 @@ const categoryCounts = computed(() => {
   return counts
 })
 const activeCategoryLabel = computed(() => (activeCategory.value ? getCategoryLabel(activeCategory.value) : ''))
+// 没有住宿发票就没有可绑定的目标，面板整块隐藏而不是摆一个空按钮
+const hasHotelInvoices = computed(() => pageInvoices.value.some(i => i.category === 'Hotel'))
 const filteredMatches = computed(() =>
   activeCategory.value ? matchStore.matches.filter(m => m.invoice.category === activeCategory.value) : matchStore.matches
 )
@@ -508,6 +517,30 @@ async function handleDetailSave(updated: Invoice) {
 function handleWaterBillSave(updated: Invoice) {
   invoiceStore.updateInvoice(updated)
   matchStore.updateMatchInvoice(updated)
+}
+
+/// 水单面板「一键绑定」：把达到自动绑定强度的水单写进对应发票。
+/// 同一张发票已有该文件则跳过，不重复写入也不动用户手动加过的其它水单。
+function handleWaterBillApply(bindings: Record<string, string[]>) {
+  let invoices = 0
+  let files = 0
+  for (const [invoiceId, paths] of Object.entries(bindings)) {
+    const inv = invoiceStore.invoices.find(i => i.id === invoiceId)
+    if (!inv) continue
+    const next = [...(inv.water_bills ?? [])]
+    let added = 0
+    for (const p of paths) {
+      if (!next.includes(p)) {
+        next.push(p)
+        added++
+      }
+    }
+    if (!added) continue
+    handleWaterBillSave({ ...inv, water_bills: next })
+    invoices++
+    files += added
+  }
+  if (files) toast(`已把 ${files} 份水单绑定到 ${invoices} 张住宿发票`, 'success')
 }
 
 function handleViewPayment(match: MatchResult, payment?: PaymentRecord) {
