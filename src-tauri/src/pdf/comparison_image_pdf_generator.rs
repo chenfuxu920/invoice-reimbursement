@@ -15,10 +15,11 @@ const PAGE_H: f32 = 595.0; // A4 横版 pt (210mm)
 const MM: f32 = 72.0 / 25.4;
 
 enum PageSpec {
-    /// 原始 PDF 页矢量嵌入（发票 / 行程单页）
+    /// 原始 PDF 页矢量嵌入（发票 / 行程单 / PDF 水单页）
     Invoice {
         pdf: String,
         page: u32, // 0-based 页码
+        /// 竖版源页逆时针转 90° 摆成横版（长边在上、头部朝左、尾部朝右）
         rotate: bool,
         payment: String,
         over_std: Option<String>,
@@ -31,7 +32,12 @@ enum PageSpec {
         total: Option<f64>,
     },
     /// 水单图片页：紧跟对应住宿费发票之后
-    WaterBill { image: String, caption: String },
+    WaterBill {
+        image: String,
+        caption: String,
+        /// OCR 判定的文字朝向（顺时针转多少度后文字正立）；None = 没判出来，走几何规则
+        upright_cw: Option<u16>,
+    },
 }
 
 fn build_payment_text(result: &MatchResult) -> String {
@@ -278,7 +284,7 @@ fn place_page(
 
     // 矩阵参数 (a,b,c,d,e,f)：cm 变换为 x' = a*x + c*y + e, y' = b*x + d*y + f
     let (a, b, c, d, e, f) = if rotate {
-        // 行程单竖版 → 横版，旋转 270°（等价原实现的 img.rotate270，即 90° 逆时针）
+        // 竖版源页（行程单 / PDF 水单）→ 横版：逆时针转 90°，头部朝左、尾部朝右
         // x' = -s*y + e, y' = s*x + f；有效区域左上 (bx0,by1) 转后应居中
         let s = (avail_w / bh).min(avail_h / bw);
         let e = PAGE_W / 2.0 + s * (by1 + by0) / 2.0;
@@ -815,10 +821,13 @@ fn draw_table(
 
 /// 把一张发票关联的水单文件转成页序列：PDF 逐页矢量嵌入，图片单独成页。
 /// 水单必须紧跟该发票的页，否则审核时对不上是哪张票的水单。
+/// 方向统一摆正：竖版（图片按 EXIF 摆正后的视觉方向 / PDF 源页）逆时针转 90°，
+/// 长边在上、头部朝左、尾部朝右。
 fn push_water_bill_specs(
     specs: &mut Vec<PageSpec>,
     chars: &mut BTreeSet<char>,
     result: &MatchResult,
+    mut ocr: Option<&mut crate::ocr::OcrEngine>,
 ) {
     let bills = &result.invoice.water_bills;
     if bills.is_empty() {
@@ -831,18 +840,24 @@ fn push_water_bill_specs(
             continue;
         }
         if super::water_bill::is_pdf_file(bill) {
-            let page_count = match lopdf::Document::load(bill) {
-                Ok(src) => src.get_pages().len() as u32,
+            let src = match lopdf::Document::load(bill) {
+                Ok(src) => src,
                 Err(e) => {
                     eprintln!("水单 PDF 打不开，跳过 {}: {}", bill, e);
                     continue;
                 }
             };
+            let page_count = src.get_pages().len() as u32;
             for page in 0..page_count {
+                // 与图片水单同规则摆正方向：竖版源页逆时针转 90°，
+                // 长边在上、头部朝左、尾部朝右（横版源页本就如此，不动）
+                let rotate = src_page_box(&src, page)
+                    .map(|(x0, y0, x1, y1)| (y1 - y0) > (x1 - x0))
+                    .unwrap_or(false);
                 specs.push(PageSpec::Invoice {
                     pdf: bill.clone(),
                     page,
-                    rotate: false,
+                    rotate,
                     payment: String::new(),
                     over_std: None,
                 });
@@ -854,9 +869,12 @@ fn push_water_bill_specs(
                 "水单".to_string()
             };
             chars.extend(caption.chars());
+            // 借 OCR 判一下文字朝哪：长边在上由几何决定，朝向决定转 0/90/180/270 里的哪个
+            let upright_cw = ocr.as_deref_mut().and_then(|engine| engine.upright_cw_rotation(bill));
             specs.push(PageSpec::WaterBill {
                 image: bill.clone(),
                 caption,
+                upright_cw,
             });
         } else {
             eprintln!("不支持的水单格式，跳过: {}", bill);
@@ -869,6 +887,18 @@ pub fn generate_comparison_image_pdf(
     invoice_dir: &str,
     output_path: &str,
     destination: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    generate_comparison_image_pdf_with_ocr(match_results, invoice_dir, output_path, destination, None)
+}
+
+/// 同上，但可传 OCR 引擎：水单图片会用它判断文字朝向，从而摆正方向。
+/// 传 None 时水单方向只按 EXIF + 长边几何规则处理。
+pub fn generate_comparison_image_pdf_with_ocr(
+    match_results: &[MatchResult],
+    invoice_dir: &str,
+    output_path: &str,
+    destination: Option<&str>,
+    mut ocr: Option<&mut crate::ocr::OcrEngine>,
 ) -> Result<(), Box<dyn Error>> {
     // 对照单各页按类别排序（车、船票 → 飞机票 → … → 住宿费），同类别内保持原顺序。
     // 稳定排序保证同一发票的「发票页 + 水单 + 行程单/行程表」仍连续成组。
@@ -912,7 +942,7 @@ pub fn generate_comparison_image_pdf(
         }
 
         // 水单：紧跟本张发票之后（住宿超过 1 天需补充的付款水单，用户随时可补）
-        push_water_bill_specs(&mut specs, &mut chars, result);
+        push_water_bill_specs(&mut specs, &mut chars, result, ocr.as_deref_mut());
 
         if matches!(result.invoice.category, InvoiceCategory::CityTransport)
             && !result.invoice.itineraries.is_empty()
@@ -1016,7 +1046,11 @@ pub fn generate_comparison_image_pdf(
                 register_font(&mut doc, page_id, &font)?;
                 draw_table(&mut doc, page_id, &font, rows, *total)?;
             }
-            PageSpec::WaterBill { image, caption } => {
+            PageSpec::WaterBill {
+                image,
+                caption,
+                upright_cw,
+            } => {
                 let page_id = create_blank_page(&mut doc, PAGE_W, PAGE_H)?;
                 let margin = 8.0 * MM;
                 let bottom_text_h = 20.0 * MM;
@@ -1026,7 +1060,14 @@ pub fn generate_comparison_image_pdf(
                 );
                 // 图片区居中于「去掉底部标注条之后」的区域，标注固定在页底
                 let center = (PAGE_W / 2.0, (PAGE_H - bottom_text_h) / 2.0);
-                super::water_bill::place_image_on_page(&mut doc, page_id, image, avail, center)?;
+                super::water_bill::place_image_on_page(
+                    &mut doc,
+                    page_id,
+                    image,
+                    avail,
+                    center,
+                    *upright_cw,
+                )?;
                 register_font(&mut doc, page_id, &font)?;
                 draw_text(
                     &mut doc,

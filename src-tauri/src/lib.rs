@@ -599,12 +599,14 @@ async fn generate_comparison_image_pdf(
     output_path: String,
     destination: Option<String>,
 ) -> Result<(), String> {
-    let _engine = state.ocr_engine.lock().await;
-    comparison_image_pdf_generator::generate_comparison_image_pdf(
+    let mut engine = state.ocr_engine.lock().await;
+    // 传 OCR 引擎：图片水单用它的文字朝向来决定摆正方向（模型缺失时自动退回几何规则）
+    comparison_image_pdf_generator::generate_comparison_image_pdf_with_ocr(
         &match_results,
         &invoice_dir,
         &output_path,
         destination.as_deref(),
+        Some(&mut *engine),
     )
     .map_err(|e| e.to_string())
 }

@@ -2,9 +2,12 @@ use super::structured_output::{
     BoundingBox, OcrStructuredOutput, OcrTextBlock, PageLayout, RegionType, TextBlockType,
     TextRegion,
 };
-use ocr_rs::OcrEngine as PaddleOcrEngine;
+use ocr_rs::{OcrEngine as PaddleOcrEngine, TextBox};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 // 保留原有数据结构（被 parser 和前端使用）
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -207,6 +210,45 @@ impl OcrEngine {
         }
     }
 
+    /// 票据类图片（水单）里文字的朝向：把图**顺时针**转多少度后文字正立（0/90/180/270）。
+    ///
+    /// 做法：det 找文本行 → 取面积最大的几行裁剪 → 每行按 0/90/180/270 各识别一次，
+    /// 置信度最高的方向即该行的正立方向（PaddleOCR 的 rec 只认正立文字，
+    /// 侧转/倒置的文本识别置信度会明显掉下来）→ 多行投票得到整图方向。
+    /// 模型缺失、没有文字或方向不明确时返回 None，由调用方回退到几何规则。
+    /// 结果按「路径+修改时间+大小」缓存，重复导出不会重复跑 OCR。
+    pub fn upright_cw_rotation(&mut self, image_path: &str) -> Option<u16> {
+        let key = direction_cache_key(image_path)?;
+        if let Some(hit) = direction_cache().lock().ok()?.get(&key) {
+            return *hit;
+        }
+        let detected = self.detect_upright_rotation(image_path);
+        if let Ok(mut cache) = direction_cache().lock() {
+            cache.insert(key, detected);
+        }
+        detected
+    }
+
+    fn detect_upright_rotation(&mut self, image_path: &str) -> Option<u16> {
+        let engine = self.engine.as_mut()?;
+        let image = image::open(image_path).ok()?;
+        let (img_w, img_h) = (image.width(), image.height());
+        let mut boxes: Vec<TextBox> = engine
+            .detect(&image)
+            .ok()?
+            .into_iter()
+            .filter(|b| b.score >= 0.5 && b.area() >= 64)
+            .collect();
+        boxes.sort_by_key(|b| std::cmp::Reverse(b.area()));
+        // 单行可能因盖章/折痕误判，取面积最大的几行投票
+        let votes: Vec<(u16, f32)> = boxes
+            .iter()
+            .take(3)
+            .filter_map(|b| best_rotation_for_text_line(engine, &image, b, img_w, img_h))
+            .collect();
+        pick_upright_rotation(&votes)
+    }
+
     /// 将原始 OCR 结果转换为结构化输出
     pub fn process_to_structured(
         &mut self,
@@ -243,6 +285,83 @@ impl OcrEngine {
             },
         })
     }
+}
+
+/// 文字朝向判定的结果缓存：(路径, 修改时间, 文件大小) → 顺时针正立角
+fn direction_cache() -> &'static Mutex<HashMap<(String, u64, u64), Option<u16>>> {
+    static CACHE: OnceLock<Mutex<HashMap<(String, u64, u64), Option<u16>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn direction_cache_key(image_path: &str) -> Option<(String, u64, u64)> {
+    let meta = std::fs::metadata(image_path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    Some((image_path.to_string(), mtime, meta.len()))
+}
+
+/// 单个文本行：裁剪后按 0/90/180/270 各识别一次，取置信度最高的方向。
+/// 只认「有实际文字」的识别结果（≥2 个非空白字符），纯图形/线条会被自然排除。
+fn best_rotation_for_text_line(
+    engine: &PaddleOcrEngine,
+    image: &image::DynamicImage,
+    text_box: &TextBox,
+    img_w: u32,
+    img_h: u32,
+) -> Option<(u16, f32)> {
+    let rect = text_box.expand(4, img_w, img_h).rect;
+    let x = rect.left().max(0) as u32;
+    let y = rect.top().max(0) as u32;
+    let w = (rect.right() - rect.left()).max(1) as u32;
+    let h = (rect.bottom() - rect.top()).max(1) as u32;
+    if x >= img_w || y >= img_h || w < 4 || h < 4 {
+        return None;
+    }
+    let crop = image::imageops::crop_imm(&image.to_rgb8(), x, y, w, h).to_image();
+    let mut best: Option<(u16, f32)> = None;
+    for (deg, rotated) in [
+        (0u16, crop.clone()),
+        (90, image::imageops::rotate90(&crop)),
+        (180, image::imageops::rotate180(&crop)),
+        (270, image::imageops::rotate270(&crop)),
+    ] {
+        let dyn_img = image::DynamicImage::ImageRgb8(rotated);
+        let Ok(res) = engine.rec_model().recognize(&dyn_img) else {
+            continue;
+        };
+        if res.text.chars().filter(|c| !c.is_whitespace()).count() < 2 {
+            continue;
+        }
+        if best.map_or(true, |(_, c)| res.confidence > c) {
+            best = Some((deg, res.confidence));
+        }
+    }
+    best
+}
+
+/// 多行投票：每个方向取该方向的最高置信度，最高票需够高且明显领先次高票。
+fn pick_upright_rotation(votes: &[(u16, f32)]) -> Option<u16> {
+    let mut best = [0.0f32; 4];
+    for (deg, conf) in votes {
+        let idx = (deg % 360 / 90) as usize;
+        if *conf > best[idx] {
+            best[idx] = *conf;
+        }
+    }
+    let mut ranked = best;
+    ranked.sort_by(|a, b| b.total_cmp(a));
+    if ranked[0] < 0.5 {
+        return None; // 没有任何一行被有把握地识别出来
+    }
+    if ranked[1] > 0.0 && ranked[0] - ranked[1] < 0.1 {
+        return None; // 两个方向势均力敌，不敢下结论
+    }
+    let idx = best.iter().position(|c| *c == ranked[0])?;
+    Some(idx as u16 * 90)
 }
 
 /// 解析边界框坐标
