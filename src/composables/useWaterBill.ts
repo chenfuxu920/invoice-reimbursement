@@ -4,6 +4,9 @@ import { invoke } from '@tauri-apps/api/core'
 /// 水单可选格式：银行/第三方支付导出的水单可能是图片也可能是 PDF
 export const WATER_BILL_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'bmp', 'tiff']
 
+/// 水单预览渲染分辨率：确认弹窗与详情缩略图都能点开放大看明细，需要足够的像素
+export const WATER_BILL_PREVIEW_DPI = 300
+
 export type WaterBillStatus = 'loading' | 'ready' | 'error'
 
 export interface WaterBillPreview {
@@ -41,7 +44,10 @@ export async function renderWaterBillPreviews(paths: string[]): Promise<WaterBil
   }))
   await Promise.all(items.map(async item => {
     try {
-      const pages: string[] = await invoke('render_pdf_preview', { filePath: item.path })
+      const pages: string[] = await invoke('render_pdf_preview', {
+        filePath: item.path,
+        dpi: WATER_BILL_PREVIEW_DPI,
+      })
       if (!pages.length) throw new Error('没有可预览的内容')
       item.pages = pages
       item.status = 'ready'

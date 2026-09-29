@@ -42,7 +42,16 @@
           </div>
         </template>
         <template v-else>
-          <img :src="item.pages[0]" :alt="item.name" class="w-full h-24 object-contain" />
+          <button type="button"
+                  class="block w-full cursor-zoom-in group/thumb focus-visible:outline-2 focus-visible:outline-primary-500"
+                  :aria-label="`放大查看水单 ${item.name}`" @click.stop="openViewer(item)">
+            <img :src="item.pages[0]" :alt="item.name" class="w-full h-24 object-contain" />
+            <span class="absolute inset-0 flex items-center justify-center bg-slate-950/0 group-hover/thumb:bg-slate-950/35 transition-colors pointer-events-none">
+              <span class="w-7 h-7 rounded-full bg-white/95 text-slate-700 flex items-center justify-center opacity-0 group-hover/thumb:opacity-100 transition-opacity shadow-card">
+                <ZoomIn :size="14" />
+              </span>
+            </span>
+          </button>
         </template>
 
         <button type="button"
@@ -65,14 +74,18 @@
 
   <WaterBillConfirmModal :visible="confirmVisible" :files="pending" @confirm="handleConfirm"
                          @cancel="closeConfirm" @reselect="handleAdd" />
+
+  <WaterBillLightbox :visible="viewerOpen" :pages="viewerPages" :title="viewerTitle"
+                     @close="viewerOpen = false" />
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { Landmark, Plus, Loader2, FileWarning, Trash2 } from 'lucide-vue-next'
+import { Landmark, Plus, Loader2, FileWarning, Trash2, ZoomIn } from 'lucide-vue-next'
 import type { Invoice } from '../types'
 import AppButton from './ui/AppButton.vue'
 import WaterBillConfirmModal from './WaterBillConfirmModal.vue'
+import WaterBillLightbox from './WaterBillLightbox.vue'
 import { toast } from '../composables/toast'
 import {
   pickWaterBillFiles,
@@ -88,6 +101,18 @@ const pending = ref<WaterBillPreview[]>([])
 const confirmVisible = ref(false)
 const billItems = ref<WaterBillPreview[]>([])
 let renderToken = 0
+
+// 全屏放大查看已添加的水单
+const viewerOpen = ref(false)
+const viewerPages = ref<string[]>([])
+const viewerTitle = ref('')
+
+function openViewer(item: WaterBillPreview) {
+  if (!item.pages.length) return
+  viewerPages.value = item.pages
+  viewerTitle.value = item.name
+  viewerOpen.value = true
+}
 
 // 父级回写或切换发票时同步本地列表
 watch(() => props.invoice, inv => {
