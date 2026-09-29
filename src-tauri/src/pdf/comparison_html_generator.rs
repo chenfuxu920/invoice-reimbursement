@@ -28,8 +28,13 @@ pub fn generate_comparison_html(
 ) -> Result<String, Box<dyn Error>> {
     std::fs::create_dir_all(output_dir)?;
 
+    // 对照单各页按类别排序（车、船票 → 飞机票 → … → 住宿费），同类别内保持原顺序，
+    // 以保证 CityTransport 发票与目录扫描出的行程单 PDF 的顺序对应关系不变。
+    let mut ordered: Vec<&MatchResult> = match_results.iter().collect();
+    ordered.sort_by_key(|r| r.invoice.category.comparison_order());
+
     let mut seen_pdfs: HashMap<String, &MatchResult> = HashMap::new();
-    for result in match_results {
+    for result in &ordered {
         if let InvoiceSource::Pdf(pdf_path) = &result.invoice.source {
             seen_pdfs.entry(pdf_path.clone()).or_insert(result);
         }
@@ -41,7 +46,7 @@ pub fn generate_comparison_html(
     let mut global_seq = 0usize;
     let mut itin_idx = 0usize;
 
-    for result in match_results {
+    for result in ordered {
         match &result.invoice.source {
             InvoiceSource::Manual => {
                 let payment_text = build_payment_text(result);

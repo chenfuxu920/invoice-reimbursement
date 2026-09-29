@@ -14,6 +14,26 @@ pub enum InvoiceCategory {
     Other,         // 其他
 }
 
+impl InvoiceCategory {
+    /// 对照单（PDF / HTML）导出时的类别排序键，数值越小越靠前。
+    ///
+    /// 顺序：车、船票 → 飞机票 → 保险费 → 订（退、改签）票 → 市内交通费
+    ///       → 高速通行费（计入市内交通费）→ 住宿费 → 餐饮费 → 其他
+    pub fn comparison_order(&self) -> u8 {
+        match self {
+            InvoiceCategory::Train => 1,
+            InvoiceCategory::Flight => 2,
+            InvoiceCategory::Insurance => 3,
+            InvoiceCategory::TicketChange => 4,
+            InvoiceCategory::CityTransport => 5,
+            InvoiceCategory::Toll => 6,
+            InvoiceCategory::Hotel => 7,
+            InvoiceCategory::Meal => 8,
+            InvoiceCategory::Other => 9,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "path")]
 pub enum InvoiceSource {

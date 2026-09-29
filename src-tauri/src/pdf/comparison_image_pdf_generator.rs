@@ -849,12 +849,17 @@ pub fn generate_comparison_image_pdf(
     output_path: &str,
     destination: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
+    // 对照单各页按类别排序（车、船票 → 飞机票 → … → 住宿费），同类别内保持原顺序。
+    // 稳定排序保证同一发票的「发票页 + 水单 + 行程单/行程表」仍连续成组。
+    let mut ordered: Vec<&MatchResult> = match_results.iter().collect();
+    ordered.sort_by_key(|r| r.invoice.category.comparison_order());
+
     let mut specs: Vec<PageSpec> = Vec::new();
     let mut chars: BTreeSet<char> = BTreeSet::new();
     chars.extend("微信支付宝单号：，。发票金额实报（此处粘贴纸质票据）行程序号支付、合计".chars());
     chars.extend('0'..='9');
 
-    for result in match_results {
+    for result in ordered {
         match &result.invoice.source {
             InvoiceSource::Manual => {
                 let payment = build_payment_text(result);
