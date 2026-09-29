@@ -15,6 +15,7 @@ use std::path::Path;
 
 fn make_invoice(id: &str, amount: f64, category: InvoiceCategory) -> Invoice {
     Invoice {
+        water_bills: Vec::new(),
         id: id.to_string(),
         invoice_number: format!("INV-{}", id),
         amount,

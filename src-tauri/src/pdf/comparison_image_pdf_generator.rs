@@ -30,6 +30,8 @@ enum PageSpec {
         rows: Vec<(usize, f64, String)>,
         total: Option<f64>,
     },
+    /// 水单图片页：紧跟对应住宿费发票之后
+    WaterBill { image: String, caption: String },
 }
 
 fn build_payment_text(result: &MatchResult) -> String {
@@ -790,6 +792,57 @@ fn draw_table(
     Ok(())
 }
 
+/// 把一张发票关联的水单文件转成页序列：PDF 逐页矢量嵌入，图片单独成页。
+/// 水单必须紧跟该发票的页，否则审核时对不上是哪张票的水单。
+fn push_water_bill_specs(
+    specs: &mut Vec<PageSpec>,
+    chars: &mut BTreeSet<char>,
+    result: &MatchResult,
+) {
+    let bills = &result.invoice.water_bills;
+    if bills.is_empty() {
+        return;
+    }
+    let total = bills.len();
+    for (i, bill) in bills.iter().enumerate() {
+        if !Path::new(bill).exists() {
+            eprintln!("水单文件不存在，跳过: {}", bill);
+            continue;
+        }
+        if super::water_bill::is_pdf_file(bill) {
+            let page_count = match lopdf::Document::load(bill) {
+                Ok(src) => src.get_pages().len() as u32,
+                Err(e) => {
+                    eprintln!("水单 PDF 打不开，跳过 {}: {}", bill, e);
+                    continue;
+                }
+            };
+            for page in 0..page_count {
+                specs.push(PageSpec::Invoice {
+                    pdf: bill.clone(),
+                    page,
+                    rotate: false,
+                    payment: String::new(),
+                    over_std: None,
+                });
+            }
+        } else if super::water_bill::is_image_file(bill) {
+            let caption = if total > 1 {
+                format!("水单 {}/{}", i + 1, total)
+            } else {
+                "水单".to_string()
+            };
+            chars.extend(caption.chars());
+            specs.push(PageSpec::WaterBill {
+                image: bill.clone(),
+                caption,
+            });
+        } else {
+            eprintln!("不支持的水单格式，跳过: {}", bill);
+        }
+    }
+}
+
 pub fn generate_comparison_image_pdf(
     match_results: &[MatchResult],
     invoice_dir: &str,
@@ -830,6 +883,9 @@ pub fn generate_comparison_image_pdf(
             }
             _ => {}
         }
+
+        // 水单：紧跟本张发票之后（住宿超过 1 天需补充的付款水单，用户随时可补）
+        push_water_bill_specs(&mut specs, &mut chars, result);
 
         if matches!(result.invoice.category, InvoiceCategory::CityTransport)
             && !result.invoice.itineraries.is_empty()
@@ -932,6 +988,29 @@ pub fn generate_comparison_image_pdf(
                 let page_id = create_blank_page(&mut doc, PAGE_W, PAGE_H)?;
                 register_font(&mut doc, page_id, &font)?;
                 draw_table(&mut doc, page_id, &font, rows, *total)?;
+            }
+            PageSpec::WaterBill { image, caption } => {
+                let page_id = create_blank_page(&mut doc, PAGE_W, PAGE_H)?;
+                let margin = 8.0 * MM;
+                let bottom_text_h = 20.0 * MM;
+                let avail = (
+                    PAGE_W - margin * 2.0,
+                    PAGE_H - margin * 2.0 - bottom_text_h,
+                );
+                // 图片区居中于「去掉底部标注条之后」的区域，标注固定在页底
+                let center = (PAGE_W / 2.0, (PAGE_H - bottom_text_h) / 2.0);
+                super::water_bill::place_image_on_page(&mut doc, page_id, image, avail, center)?;
+                register_font(&mut doc, page_id, &font)?;
+                draw_text(
+                    &mut doc,
+                    page_id,
+                    &font,
+                    caption,
+                    14.0,
+                    PAGE_W / 2.0,
+                    6.0 * MM,
+                    true,
+                )?;
             }
         }
     }

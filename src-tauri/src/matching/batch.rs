@@ -908,6 +908,7 @@ mod tests {
 
     fn make_invoice(id: &str, amount: f64, category: InvoiceCategory) -> Invoice {
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: format!("INV-{}", id),
             amount,
@@ -930,6 +931,7 @@ mod tests {
 
     fn make_city_transport_invoice(id: &str, amount: f64) -> Invoice {
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: format!("INV-{}", id),
             amount,
@@ -1121,6 +1123,7 @@ mod tests {
 
     fn make_invoice_at(id: &str, amount: f64, category: InvoiceCategory, date: &str) -> Invoice {
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: String::new(),
             amount,
@@ -1159,6 +1162,7 @@ mod tests {
 
     fn make_itinerary_invoice(id: &str, amount: f64, itin_time: &str, itin_amount: f64) -> Invoice {
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: format!("INV-{}", id),
             amount,
@@ -1512,6 +1516,7 @@ mod tests {
 
     fn make_toll_invoice(id: &str, amount: f64, travel_time: &str) -> Invoice {
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: format!("INV-{}", id),
             amount,

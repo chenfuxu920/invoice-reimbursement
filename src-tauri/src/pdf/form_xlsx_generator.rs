@@ -848,6 +848,7 @@ mod tests {
             MatchResult {
                 invoice_id: "inv-1".to_string(),
                 invoice: Invoice {
+                    water_bills: Vec::new(),
                     id: "inv-1".to_string(),
                     invoice_number: "TRAIN001".to_string(),
                     amount: 553.0,
@@ -884,6 +885,7 @@ mod tests {
             MatchResult {
                 invoice_id: "inv-2".to_string(),
                 invoice: Invoice {
+                    water_bills: Vec::new(),
                     id: "inv-2".to_string(),
                     invoice_number: "DIDI001".to_string(),
                     amount: 75.0,
@@ -939,6 +941,7 @@ mod tests {
             MatchResult {
                 invoice_id: "inv-3".to_string(),
                 invoice: Invoice {
+                    water_bills: Vec::new(),
                     id: "inv-3".to_string(),
                     invoice_number: "HOTEL001".to_string(),
                     amount: 4222.63,

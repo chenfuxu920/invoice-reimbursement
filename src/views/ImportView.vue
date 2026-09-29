@@ -48,7 +48,8 @@
       <TransitionGroup name="card-flow" tag="div" class="grid gap-3">
         <InvoiceCard v-for="(inv, i) in filteredInvoices" :key="inv.id" :invoice="inv"
                      :style="{ transitionDelay: `${Math.min(i * 40, 320)}ms` }"
-                     @remove="requestDeleteInvoice" @view-detail="openInvoiceDetail" />
+                     @remove="requestDeleteInvoice" @view-detail="openInvoiceDetail"
+                     @water-bill-save="(bills) => handleWaterBillSave({ ...inv, water_bills: bills })" />
       </TransitionGroup>
     </div>
 
@@ -123,7 +124,7 @@
     </div>
 
     <!-- 弹窗 -->
-    <InvoiceDetailModal :visible="detailVisible" :invoice="selectedInvoice" @close="detailVisible = false" @save="handleDetailSave" />
+    <InvoiceDetailModal :visible="detailVisible" :invoice="selectedInvoice" @close="detailVisible = false" @save="handleDetailSave" @water-bill-save="handleWaterBillSave" />
     <ManualInvoiceEntryModal :visible="manualVisible" :file-path="manualEntryFile" :error-id="manualEntryErrorId"
                              @close="manualVisible = false" @save="handleManualSave" />
     <BlankInvoiceEntryModal :visible="blankVisible" @close="blankVisible = false" @save="handleBlankSave" />
@@ -397,6 +398,13 @@ function openInvoiceDetail(invoice: Invoice) {
 function handleDetailSave(updated: Invoice) {
   invoiceStore.updateInvoice(updated)
   detailVisible.value = false
+}
+
+/// 水单增删：只落数据，不动详情弹窗（用户还要接着看）
+function handleWaterBillSave(updated: Invoice) {
+  invoiceStore.updateInvoice(updated)
+  // 发票可能已匹配，match 里的独立副本也要同步，否则导出时水单丢失
+  matchStore.updateMatchInvoice(updated)
 }
 
 function openManualEntry(err: ParseError) {

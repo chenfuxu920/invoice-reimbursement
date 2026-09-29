@@ -9,6 +9,7 @@ use invoice_reimbursement_lib::models::payment::{PaymentRecord, PaymentSource};
 
 fn make_trip_invoice(id: &str, amount: f64, itin_time: &str, itin_amount: f64) -> Invoice {
     Invoice {
+        water_bills: Vec::new(),
         id: id.to_string(),
         invoice_number: format!("INV-{}", id),
         amount,
@@ -39,6 +40,7 @@ fn make_trip_invoice(id: &str, amount: f64, itin_time: &str, itin_amount: f64) -
 
 fn make_toll_invoice(id: &str, amount: f64, travel_time: &str) -> Invoice {
     Invoice {
+        water_bills: Vec::new(),
         id: id.to_string(),
         invoice_number: format!("TOLL-{}", id),
         amount,

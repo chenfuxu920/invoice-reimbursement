@@ -435,6 +435,7 @@ mod tests {
 
     fn inv(id: &str, cat: InvoiceCategory, date: &str) -> Invoice {
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: String::new(),
             amount: 100.0,

@@ -277,6 +277,7 @@ mod tests {
 
     fn make_invoice(id: &str, amount: f64, seller: &str, category: InvoiceCategory) -> Invoice {
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: format!("INV-{}", id),
             amount,

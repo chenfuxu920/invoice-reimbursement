@@ -15,6 +15,7 @@
         </span>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
+        <WaterBillManager compact :invoice="match.invoice" @save="(bills) => $emit('water-bill-save', bills)" />
         <button @click="requestDeleteInvoice"
                 class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-all"
                 :aria-label="'删除此发票'" title="删除此发票">
@@ -167,6 +168,7 @@ import { ref, computed } from 'vue'
 import { Receipt, Wallet, X, Gauge, SlidersHorizontal, Link2, Layers, HandCoins, UserCheck, Trash2 } from 'lucide-vue-next'
 import AppButton from './ui/AppButton.vue'
 import ConfirmDialog from './ui/ConfirmDialog.vue'
+import WaterBillManager from './WaterBillManager.vue'
 import type { Invoice, MatchResult, InvoiceCategory, PaymentRecord } from '../types'
 import { CATEGORY_LABELS } from '../types/invoice'
 import { getCategoryBadgeClass } from '../utils/category'
@@ -181,6 +183,7 @@ const emit = defineEmits<{
   (e: 'update-category', invoiceId: string, category: InvoiceCategory): void
   (e: 'remove-payment', invoiceId: string, paymentId: string): void
   (e: 'delete-invoice', invoiceId: string): void
+  (e: 'water-bill-save', waterBills: string[]): void
 }>()
 
 const removeTarget = ref<{ invoiceId: string; payment: PaymentRecord } | null>(null)

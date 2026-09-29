@@ -111,6 +111,9 @@
           </div>
         </div>
 
+        <!-- 水单：住宿超过 1 天需补充，随时可加，加入后随住宿费发票一并进入对照单 -->
+        <WaterBillManager v-if="invoice" :invoice="invoice" @save="handleWaterBillSave" />
+
         <div v-if="previewImages.length > 0" class="mb-4">
           <h4 class="text-sm font-medium text-slate-700 mb-2">原始文件预览</h4>
           <div class="space-y-3">
@@ -151,11 +154,14 @@ import type { Invoice, Itinerary } from '../types'
 import { getCategoryStyle, getCategoryBadgeClass } from '../utils/category'
 import AppButton from './ui/AppButton.vue'
 import AppIcon from './ui/AppIcon.vue'
+import WaterBillManager from './WaterBillManager.vue'
 
 const props = defineProps<{ visible: boolean; invoice: Invoice | null }>()
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'save', invoice: Invoice): void
+  /// 水单增删独立于行程编辑的"保存并重新匹配"：立即生效且不关闭弹窗
+  (e: 'water-bill-save', invoice: Invoice): void
 }>()
 
 const previewImages = ref<string[]>([])
@@ -227,6 +233,20 @@ function handleSaveAndRematch() {
     })),
   }
   emit('save', updated)
+}
+
+/// 水单增删立即生效，不等待底部按钮：保留用户正在编辑的行程内容，
+/// 也不清理 incomplete_fields（那属于"保存并重新匹配"的动作）
+function handleWaterBillSave(waterBills: string[]) {
+  if (!props.invoice) return
+  const updated: Invoice = {
+    ...props.invoice,
+    itineraries: editedItineraries.length
+      ? editedItineraries.map(it => ({ ...it }))
+      : props.invoice.itineraries,
+    water_bills: waterBills,
+  }
+  emit('water-bill-save', updated)
 }
 
 const categoryLabel = computed(() =>

@@ -22,6 +22,7 @@
       </div>
       <!-- 右侧操作 -->
       <div class="flex items-center gap-1 shrink-0">
+        <WaterBillManager compact :invoice="invoice" @save="$emit('water-bill-save', $event)" />
         <button @click.stop="$emit('remove', invoice.id)"
                 class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-300 hover:text-rose-500 hover:bg-rose-50 transition-all"
                 :title="'删除'" :aria-label="'删除'">
@@ -73,12 +74,14 @@ import { ref, computed } from 'vue'
 import { X, ChevronDown, Hash, CalendarDays, AlertTriangle } from 'lucide-vue-next'
 import type { Invoice, InvoiceCategory } from '../types'
 import AppIcon from './ui/AppIcon.vue'
+import WaterBillManager from './WaterBillManager.vue'
 import { getCategoryLabel, getCategoryBadgeClass, getCategoryIcon } from '../utils/category'
 
 const props = defineProps<{ invoice: Invoice }>()
 defineEmits<{
   (e: 'remove', id: string): void
   (e: 'view-detail', invoice: Invoice): void
+  (e: 'water-bill-save', waterBills: string[]): void
 }>()
 
 const expanded = ref(false)

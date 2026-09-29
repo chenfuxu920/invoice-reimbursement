@@ -57,6 +57,7 @@ pub fn generate_test_invoices(count: usize) -> Vec<Invoice> {
         };
 
         invoices.push(Invoice {
+            water_bills: Vec::new(),
             id: format!("inv-{}", i),
             invoice_number: format!("INV-{:06}", i),
             amount,
@@ -261,6 +262,7 @@ mod performance_tests {
         let mut invoices = Vec::new();
         for i in 0..50 {
             invoices.push(Invoice {
+                water_bills: Vec::new(),
                 id: format!("inv-{}", i),
                 invoice_number: format!("INV-{:06}", i),
                 amount: 100.0,

@@ -220,6 +220,7 @@ mod tests {
 
     fn make_invoice(id: &str, amount: f64, category: InvoiceCategory) -> Invoice {
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: format!("INV-{}", id),
             amount,
@@ -242,6 +243,7 @@ mod tests {
 
     fn make_hotel_invoice(id: &str, amount: f64, nights: usize) -> Invoice {
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: format!("INV-{}", id),
             amount,

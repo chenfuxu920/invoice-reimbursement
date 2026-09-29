@@ -23,6 +23,7 @@ const DIDI: &str =
 
 fn make_match(pdf: &str, invoice_number: &str, category: InvoiceCategory) -> MatchResult {
     let invoice = Invoice {
+        water_bills: Vec::new(),
         id: "inv1".to_string(),
         invoice_number: invoice_number.to_string(),
         amount: 100.0,

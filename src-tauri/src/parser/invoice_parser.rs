@@ -949,6 +949,7 @@ pub fn parse_invoice_text(texts: &[OcrTextItem], source: InvoiceSource) -> Resul
     };
 
     Ok(Invoice {
+        water_bills: Vec::new(),
         id: Uuid::new_v4().to_string(),
         invoice_number,
         amount,

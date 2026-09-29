@@ -116,6 +116,7 @@ mod tests {
         };
 
         Invoice {
+            water_bills: Vec::new(),
             id: id.to_string(),
             invoice_number: format!("INV-{}", id),
             amount: 100.0,

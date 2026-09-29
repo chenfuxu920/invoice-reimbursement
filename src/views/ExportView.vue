@@ -120,6 +120,7 @@
               <span class="text-slate-500 shrink-0">{{ m.invoice.travel_date || m.invoice.date }}</span>
               <span class="font-semibold text-slate-800 shrink-0 tabular-nums">¥{{ m.invoice.amount.toFixed(2) }}</span>
               <span class="text-primary-600 text-xs shrink-0">详情</span>
+              <WaterBillManager compact :invoice="m.invoice" @save="(bills) => handleWaterBillSave({ ...m.invoice, water_bills: bills })" />
               <AppButton v-if="isTicket(m.invoice)" variant="primary" size="sm" @click.stop="handleCreateTrip(m)">
                 <Plus :size="12" class="inline-block -mt-0.5" />新建出差
               </AppButton>
@@ -147,6 +148,7 @@
         :invoice="detailInvoice"
         @close="detailVisible = false"
         @save="handleDetailSave"
+        @water-bill-save="handleWaterBillSave"
       />
 
       <!-- 删除待调整发票确认：支付记录是账单事实，只退回未匹配列表，不跟着删 -->
@@ -182,6 +184,7 @@ import { useInvoiceStore } from '../stores/invoice'
 import TripCard from '../components/TripCard.vue'
 import ExportButton from '../components/ExportButton.vue'
 import InvoiceDetailModal from '../components/InvoiceDetailModal.vue'
+import WaterBillManager from '../components/WaterBillManager.vue'
 import ConfirmDialog from '../components/ui/ConfirmDialog.vue'
 import AppButton from '../components/ui/AppButton.vue'
 import AppEmpty from '../components/ui/AppEmpty.vue'
@@ -256,6 +259,12 @@ function handleDetailSave(updated: Invoice) {
   matchStore.updateMatchInvoice(updated)
   invoiceStore.updateInvoice(updated)
   detailVisible.value = false
+}
+
+/// 水单增删：只落数据并同步匹配结果里的发票副本，不关闭详情弹窗
+function handleWaterBillSave(updated: Invoice) {
+  matchStore.updateMatchInvoice(updated)
+  invoiceStore.updateInvoice(updated)
 }
 
 function isTicket(invoice: Invoice) {

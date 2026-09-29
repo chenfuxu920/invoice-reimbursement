@@ -38,6 +38,9 @@ pub struct Invoice {
     pub source: InvoiceSource,          // 来源
     pub itineraries: Vec<Itinerary>,    // 行程（打车场景）
     pub itinerary_file: Option<String>, // 关联的行程单文件（仅市内交通）
+    /// 水单文件（住宿超过 1 晚需补充的付款水单，图片或 PDF 的绝对路径，可多份）
+    #[serde(default)]
+    pub water_bills: Vec<String>,
     #[serde(default)]
     pub remarks: String, // 备注栏内容（前端手动创建的发票可能不含此字段，默认空串）
     pub hotel_detail: Option<HotelDetail>, // 住宿详情（仅住宿发票）
@@ -185,6 +188,7 @@ mod tests {
     #[test]
     fn test_invoice_construction() {
         let invoice = Invoice {
+            water_bills: Vec::new(),
             id: "test-id".to_string(),
             invoice_number: "INV001".to_string(),
             amount: 123.45,
@@ -223,6 +227,7 @@ mod tests {
             incomplete_fields: vec![],
         };
         let invoice = Invoice {
+            water_bills: Vec::new(),
             id: "taxi-1".to_string(),
             invoice_number: "TX001".to_string(),
             amount: 35.0,
@@ -265,6 +270,7 @@ mod tests {
     #[test]
     fn test_invoice_with_toll_travel_time() {
         let invoice = Invoice {
+            water_bills: Vec::new(),
             id: "inv1".to_string(),
             invoice_number: String::new(),
             amount: 10.0,
