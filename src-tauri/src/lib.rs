@@ -612,8 +612,10 @@ async fn generate_comparison_image_pdf(
 }
 
 // 渲染 PDF/图片预览：返回所有页面的图片路径
+// dpi 可选：默认 150；水单等需要放大看明细的场景传更高值（上限 600）
 #[tauri::command]
-async fn render_pdf_preview(file_path: String) -> Result<Vec<String>, String> {
+async fn render_pdf_preview(file_path: String, dpi: Option<u32>) -> Result<Vec<String>, String> {
+    let dpi = dpi.unwrap_or(150).clamp(72, 600);
     use std::io::Read;
     let path = std::path::Path::new(&file_path);
     if !path.exists() {
@@ -648,7 +650,7 @@ async fn render_pdf_preview(file_path: String) -> Result<Vec<String>, String> {
         std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("无法创建临时目录: {}", e))?;
         let tmp = tmp_dir.to_string_lossy().to_string();
         let paths =
-            crate::pdf::image_embedder::render_pdf_all_pages_to_pngs(&file_path, &tmp, 150)?;
+            crate::pdf::image_embedder::render_pdf_all_pages_to_pngs(&file_path, &tmp, dpi)?;
         let mut results = Vec::new();
         for p in &paths {
             let mut file =
