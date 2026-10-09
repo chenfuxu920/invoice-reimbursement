@@ -1,5 +1,20 @@
 pub mod datetime_util;
 
+/// Layer 1 定位原语：标签作用域（「这段文本属于哪个字段」）
+pub mod label_util;
+
+/// Layer 1.5 文本修复：修 OCR 造成的文本损坏（只改写文本，不做语义）
+pub mod text_repair;
+
+/// Layer 2 取值：金额语法（与 datetime_util 同层同职责）
+pub mod amount_util;
+
+/// Layer 2 取值：站名（行程单「进站/出站」）
+pub mod station_util;
+
+/// Layer 2 取值：标识号（发票号码）
+pub mod id_util;
+
 pub mod invoice_parser;
 pub use invoice_parser::classify_from_full_text;
 pub use invoice_parser::classify_invoice;

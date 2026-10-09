@@ -4,7 +4,8 @@ use crate::ocr::OcrEngine;
 use crate::parser::cell_extractor;
 use crate::parser::dedup::deduplicate_invoices;
 use crate::parser::invoice_parser::{
-    extract_hotel_statement_detail, extract_ticket_cities, extract_ticket_travel_date,
+    extract_hotel_statement_detail, extract_invoice_date, extract_ticket_cities,
+    extract_ticket_travel_date, travel_date_from_remarks,
     extract_toll_travel_time, parse_hotel_detail, parse_invoice_text, parse_nights_from_remarks,
 };
 #[cfg(feature = "pdfplumber")]
@@ -207,35 +208,12 @@ fn build_invoice_from_cells(
     use crate::models::invoice::HotelDetail;
 
     // 发票号（8位老式号码~30位全电发票号码）。注意：发票号/日期不在表格内，
-    // 不能走单元格提取，只能全文正则（见 CLAUDE.md 智能体定义）
-    let invoice_number = {
-        let re = regex::Regex::new(r"发票号码[：:\s]*(\d{8,30})").ok();
-        re.and_then(|r| r.captures(all_text))
-            .map(|c| c[1].to_string())
-            .or_else(|| {
-                let re_num = regex::Regex::new(r"(\d{18,22})").ok()?;
-                re_num.captures(all_text).map(|c| c[1].to_string())
-            })
-            .unwrap_or_default()
-    };
-    // 日期：匹配 YYYY年MM月DD日 / YYYY-MM-DD / YYYY/MM/DD（日 可选）
-    // 用 captures_iter 遍历所有匹配，跳过非日期数字串（税号、发票号等可能先匹配但范围检查失败）
-    let date = {
-        let re =
-            regex::Regex::new(r"(\d{4})[\s]*[年\-/][\s]*(\d{1,2})[\s]*[月\-/][\s]*(\d{1,2})").ok();
-        re.and_then(|r| {
-            r.captures_iter(all_text).find_map(|c| {
-                let y: i32 = c[1].parse().ok()?;
-                let m: u32 = c[2].parse().ok()?;
-                let d: u32 = c[3].parse().ok()?;
-                if y < 2000 || m > 12 || d > 31 {
-                    return None;
-                }
-                chrono::NaiveDate::from_ymd_opt(y, m, d)
-            })
-        })
-        .unwrap_or_default()
-    };
+    // 不能走单元格提取，只能全文正则（见 CLAUDE.md 智能体定义）。
+    // 标签定位 + 词法 + 「标签后→标签前→无标签兜底」的取值顺序统一由 `id_util` 提供。
+    let invoice_number = crate::parser::id_util::extract(all_text).unwrap_or_default();
+    // 日期：发票号/开票日期不在表格内，只能全文定位。
+    // 与文本路径共用同一个入口（Layer 1 标签定位 + Layer 2 解析），避免同字段两套正则。
+    let date = extract_invoice_date(all_text).unwrap_or_default();
 
     let seller = fields.seller_name.unwrap_or_default();
     let amount = fields.amount.unwrap_or(0.0);
@@ -284,7 +262,9 @@ fn build_invoice_from_cells(
             (d.or(d2), a.or(a2))
         }
     };
-    let (travel_date, travel_time) = extract_ticket_travel_date(&remarks, &category)
+    // 出行日期：备注是**单元格文本**，直接交给 Layer 2 解析（无作用域排除、无自定义格式）；
+    // 备注没命中时才回落全文，由 Layer 1 剔除表头开票日期后再解析。
+    let (travel_date, travel_time) = travel_date_from_remarks(&remarks, date, &category)
         .or_else(|| extract_ticket_travel_date(all_text, &category))
         .unwrap_or((None, None));
 

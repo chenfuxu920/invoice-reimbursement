@@ -180,8 +180,11 @@ where
 // ── 值提取函数 ──────────────────────────────────────────
 
 fn extract_seller_value(text: &str) -> Option<String> {
+    // 「名称」标签（含 `名 称` 容空格写法）统一定义在 Layer 1（label_util）；
+    // 下面三个格式各自的值窗口是**本调用点的定位策略**，有意保留差异。
+    let name = crate::parser::label_util::name_pattern();
     // 格式0（VAT等）："公司名 名称： 税号..." — 名称在中间，公司名在"名称："前面
-    let re_name_before = Regex::new(r"([^\s]{3,40}?)\s*名称[：:]").ok()?;
+    let re_name_before = Regex::new(&format!(r"([^\s]{{3,40}}?)\s*{name}[：:]")).ok()?;
     if let Some(caps) = re_name_before.captures(text) {
         let name = caps[1].trim();
         if name.chars().count() >= 3
@@ -195,9 +198,10 @@ fn extract_seller_value(text: &str) -> Option<String> {
         }
     }
     // 格式1（滴滴等）："名称：公司名 税号..."
-    let re =
-        Regex::new(r"名称[：:]\s*(.+?)(?:\s*称[：:]|\s+[A-Z0-9]{15,}|\s+统一社会|\s+纳税人|$)")
-            .ok()?;
+    let re = Regex::new(&format!(
+        r"{name}[：:]\s*(.+?)(?:\s*称[：:]|\s+[A-Z0-9]{{15,}}|\s+统一社会|\s+纳税人|$)"
+    ))
+    .ok()?;
     if let Some(caps) = re.captures(text) {
         let name = caps[1].trim();
         if name.chars().count() >= 3 && !is_tax_id(name) {
@@ -208,6 +212,10 @@ fn extract_seller_value(text: &str) -> Option<String> {
     // VAT 发票 CID 字体间距导致 "名称：" 标签字符与公司名交错排列：
     //   "名长沙市轨称：交通运营有限公司" → 前半段="长沙市轨" + 后半段="交通运营有限公司"
     // 合并前后两段才能得到完整公司名。
+    // 这里**不用** `label_util::name_pattern()`：本格式要的恰恰是 `名` 与 `称`
+    // 之间夹着公司名前半段的情形，`名\s*称` 会把这种交错文本排斥掉。
+    // 「名…称」不是「名称标签的容空格写法」，而是两个被拆散的标签字符本身，
+    // 故它是另一种定位方式，不参与标签收口。
     let re_interspersed = Regex::new(r"名(.+?)称[：:](.+)").ok()?;
     if let Some(caps) = re_interspersed.captures(text) {
         let part1 = caps[1].trim();
@@ -245,15 +253,9 @@ fn is_tax_id(text: &str) -> bool {
 }
 
 fn extract_amount_value(text: &str) -> Option<f64> {
-    // 单元格已定位到金额值，直接找两位小数
-    let re = Regex::new(r"(\d[\d,]*\.\d{2})").ok()?;
-    for cap in re.captures_iter(text) {
-        let v: f64 = cap[1].replace(",", "").parse().ok()?;
-        if v > 0.0 && v < 1_000_000.0 {
-            return Some(v);
-        }
-    }
-    None
+    // 单元格已定位到金额列 → 策略是「取第一个合法值」。
+    // 金额的语法与解析收口在 Layer 2（amount_util），本处不再自带金额正则。
+    crate::parser::amount_util::first_money(text, crate::parser::amount_util::MAX_VALID_AMOUNT)
 }
 
 fn extract_remarks_value(text: &str) -> Option<String> {
@@ -269,13 +271,12 @@ fn extract_remarks_value(text: &str) -> Option<String> {
 /// 统一入口：merged 优先（`*xxx*` 编码去空白后才可匹配），column 次之，raw 兜底。
 /// column_text (Type 4) 按列聚合，跨行不丢字，供 pipeline 提取完整 item_detail
 fn extract_item_from_row(row: &[TableCellInfo]) -> Option<(String, (f64, f64, f64, f64), String)> {
-    let re = Regex::new(r"\*(.+?)\*").ok()?;
     for cell in row {
         let name = try_cell_texts(cell, ORDER_ITEM, &|text| {
-            let caps = re.captures(text)?;
-            let name = caps[1].to_string();
+            // `*税收编码简称*` 的定位与取值收口在 Layer 1（label_util），本处只加领域判据
+            let name = crate::parser::label_util::starred_name(text)?;
             if name.chars().any(|c| is_cjk(c)) {
-                Some(name)
+                Some(name.to_string())
             } else {
                 None
             }
@@ -362,9 +363,9 @@ mod tests {
     fn try_cell_texts_item_merged_first() {
         let mut c = cell("*运输\n服务*");
         c.merged_text = "*运输服务*".to_string();
-        let re = Regex::new(r"\*(.+?)\*").unwrap();
+        // 用生产代码的同一入口，避免测试自带一份 `\*(.+?)\*` 而测不到真实路径
         let got = try_cell_texts(&c, ORDER_ITEM, &|t| {
-            re.captures(t).map(|m| m[1].to_string())
+            crate::parser::label_util::starred_name(t).map(|s| s.to_string())
         });
         assert_eq!(got.as_deref(), Some("运输服务"));
     }
