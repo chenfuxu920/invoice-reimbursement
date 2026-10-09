@@ -1,7 +1,13 @@
 use crate::models::invoice::{HotelDetail, Invoice, InvoiceCategory, InvoiceSource};
 use crate::ocr::structured_output::OcrStructuredOutput;
 use crate::ocr::OcrTextItem;
+use crate::parser::datetime_util::{self, YearAnchor};
 use crate::parser::invoice_type_detector::{InvoiceType, InvoiceTypeDetector};
+use crate::parser::id_util;
+use crate::parser::label_util;
+use crate::parser::text_repair;
+// Layer 1.5 文本修复（原为本文件私有函数，已收口到 text_repair）
+use crate::parser::text_repair::squeeze_date_spaces;
 use chrono::{Datelike, NaiveDate};
 use regex::Regex;
 use uuid::Uuid;
@@ -289,7 +295,9 @@ fn split_into_regions(text: &str) -> InvoiceRegions {
                 current_region = "buyer";
             } else if trimmed.contains("销售方") {
                 current_region = "seller";
-            } else if trimmed.contains("项目名称") || trimmed.contains("货物或应税劳务")
+            } else if label_util::ITEM_REGION_LABELS
+                .iter()
+                .any(|l| trimmed.contains(l))
             {
                 current_region = "items";
             } else if trimmed.contains("价税合计")
@@ -432,7 +440,39 @@ pub(crate) fn is_ticket_like(category: &InvoiceCategory) -> bool {
     )
 }
 
-/// 从票据 OCR 文本中提取票面实际出行日期（非开票日期）与出发时刻 HH:MM
+/// 备注栏（**单元格文本**）→ 出行日期/时刻。
+///
+/// 备注栏是已经由 Layer 1 定位好的单元格文本，不含表头开票日期，因此这里
+/// **不需要任何作用域排除，也不含任何自定义日期正则**——格式全部交给
+/// [`datetime_util::parse_date_time`]（Layer 2）。
+///
+/// 年份以**开票日期**为锚：备注里的无年份形式（如 `01月15日`）必须按发票年份补年，
+/// 否则用系统当前年会让历史发票错年。
+pub(crate) fn travel_date_from_remarks(
+    remarks: &str,
+    invoice_date: NaiveDate,
+    category: &InvoiceCategory,
+) -> Option<(Option<NaiveDate>, Option<String>)> {
+    if *category != InvoiceCategory::Train && *category != InvoiceCategory::Flight {
+        return None;
+    }
+    let hit = datetime_util::parse_date_time(remarks, YearAnchor::Base(invoice_date))?;
+    Some((
+        Some(hit.date),
+        hit.time.map(|t| t.format("%H:%M").to_string()),
+    ))
+}
+
+/// 全文兜底：从整篇文本提取票面实际出行日期（非开票日期）与出发时刻 `HH:MM`。
+///
+/// 与备注入口的唯一差别是**作用域**：全文里第一个日期往往是表头「开票日期：」，
+/// 必须跳过。三个层各司其职，本函数只负责串联：
+/// - Layer 1.5 [`text_repair::repair_train_datetime`]：修 OCR 损坏；
+/// - Layer 1 [`label_util::is_after_issue_date_label`]：剔除开具日期；
+/// - Layer 2 [`datetime_util::find_dates`]：解析格式与时刻。
+///
+/// 历史：这里曾堆了 5 条自定义日期格式，其中「格式 2c/2d」其实是 OCR 修复、
+/// 「让开票日期靠边」其实是作用域判断，格式表因此越写越怪。
 pub(crate) fn extract_ticket_travel_date(
     text: &str,
     category: &InvoiceCategory,
@@ -442,148 +482,25 @@ pub(crate) fn extract_ticket_travel_date(
     }
 
     // 格式0: 退票费"原航班日期 + 时刻"（"2026-05-15 08:35 CA1234"）。
-    // 必须排在格式 1（只取日期的斜杠格式）之前，否则同一串里的时刻会被丢掉。
+    // 排在通用路径（Layer 2）之前：退票费备注是"日期 + 紧随其后的时刻"的配对写法，
+    // 由本格式整体吃下，不必依赖通用路径的取时刻规则。
     if let Some(found) = extract_ticket_change_datetime(text, category) {
         if found.0.is_some() {
             return Some(found);
         }
     }
 
-    // 格式1: "2026/05/15" — 飞猪等平台备注中的日期（无时刻）
-    let re_slash = Regex::new(r"(\d{4})/(\d{1,2})/(\d{1,2})").unwrap();
-    if let Some(caps) = re_slash.captures(text) {
-        let y: i32 = caps.get(1)?.as_str().parse().ok()?;
-        let m: u32 = caps.get(2)?.as_str().parse().ok()?;
-        let d: u32 = caps.get(3)?.as_str().parse().ok()?;
-        if let Some(date) = NaiveDate::from_ymd_opt(y, m, d) {
-            if date.year() >= 2020 && date.year() <= 2100 {
-                return Some((Some(date), None));
-            }
-        }
-    }
+    let repaired = text_repair::repair_train_datetime(text);
 
-    // 格式2: "2025年11月14日 15:22开" — 铁路电子客票（后跟发车时间，区别于开票日期）
-    let re_cn = Regex::new(
-        r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s+(\d{1,2}):(\d{2})",
-    )
-    .unwrap();
-    if let Some(caps) = re_cn.captures(text) {
-        let y: i32 = caps.get(1)?.as_str().parse().ok()?;
-        let m: u32 = caps.get(2)?.as_str().parse().ok()?;
-        let d: u32 = caps.get(3)?.as_str().parse().ok()?;
-        if let Some(date) = NaiveDate::from_ymd_opt(y, m, d) {
-            if date.year() >= 2020 && date.year() <= 2100 {
-                let time = caps
-                    .get(4)
-                    .zip(caps.get(5))
-                    .and_then(|(h, mm)| format_hh_mm(h.as_str(), mm.as_str()));
-                return Some((Some(date), time));
-            }
+    for hit in datetime_util::find_dates(&repaired, YearAnchor::CurrentOrPrev) {
+        if label_util::is_after_issue_date_label(&repaired[..hit.start]) {
+            continue;
         }
+        return Some((
+            Some(hit.date),
+            hit.time.map(|t| t.format("%H:%M").to_string()),
+        ));
     }
-
-    // 格式2b/2c: Train 专用回退 — OCR 可能丢失冒号或小时数字
-    // "2025年11月15日 5:22开" (正常) / "2025年11月15日22开" (OCR 丢失 "5:")
-    if *category == InvoiceCategory::Train {
-        // 格式2b: 日+空格+HH:MM开
-        let re_cn_time =
-            Regex::new(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(\d{1,2}):(\d{2})\s*开")
-                .unwrap();
-        for caps in re_cn_time.captures_iter(text) {
-            let y: i32 = match caps.get(1)?.as_str().parse() {
-                Ok(v) => v,
-                _ => continue,
-            };
-            let m: u32 = match caps.get(2)?.as_str().parse() {
-                Ok(v) => v,
-                _ => continue,
-            };
-            let d: u32 = match caps.get(3)?.as_str().parse() {
-                Ok(v) => v,
-                _ => continue,
-            };
-            if m < 1 || m > 12 || d < 1 || d > 31 {
-                continue;
-            }
-            if let Some(date) = NaiveDate::from_ymd_opt(y, m, d) {
-                if date.year() >= 2020 && date.year() <= 2100 {
-                    let time = caps
-                        .get(4)
-                        .zip(caps.get(5))
-                        .and_then(|(h, mm)| format_hh_mm(h.as_str(), mm.as_str()));
-                    return Some((Some(date), time));
-                }
-            }
-        }
-        // 格式2c: 日+时间数字+开（OCR 丢失冒号/小时，时刻不可靠不提取）
-        let re_cn_nocolon =
-            Regex::new(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(\d{2,4})\s*开").unwrap();
-        for caps in re_cn_nocolon.captures_iter(text) {
-            let y: i32 = match caps.get(1)?.as_str().parse() {
-                Ok(v) => v,
-                _ => continue,
-            };
-            let m: u32 = match caps.get(2)?.as_str().parse() {
-                Ok(v) => v,
-                _ => continue,
-            };
-            let d: u32 = match caps.get(3)?.as_str().parse() {
-                Ok(v) => v,
-                _ => continue,
-            };
-            if m < 1 || m > 12 || d < 1 || d > 31 {
-                continue;
-            }
-            if let Some(date) = NaiveDate::from_ymd_opt(y, m, d) {
-                if date.year() >= 2020 && date.year() <= 2100 {
-                    return Some((Some(date), None));
-                }
-            }
-        }
-        // 格式2d: 月后有多余噪声数字（pdfplumber 将日期拆散→行分组拼接产生噪声）
-        // ponytail: 匹配"月+多位数+日+(可选冒号)+时间数字+开"，取最后1-2位数字作为日
-        let re_cn_noisy =
-            Regex::new(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d+)\s*日\s*:?\s*(\d+)\s*开").unwrap();
-        for caps in re_cn_noisy.captures_iter(text) {
-            let y: i32 = match caps.get(1)?.as_str().parse() {
-                Ok(v) => v,
-                _ => continue,
-            };
-            let m: u32 = match caps.get(2)?.as_str().parse() {
-                Ok(v) => v,
-                _ => continue,
-            };
-            let day_digits = caps.get(3)?.as_str();
-            for len in (1..=2).rev() {
-                if day_digits.len() >= len {
-                    let d_str = &day_digits[day_digits.len() - len..];
-                    if let Ok(d) = d_str.parse::<u32>() {
-                        if d >= 1 && d <= 31 {
-                            if let Some(date) = NaiveDate::from_ymd_opt(y, m, d) {
-                                if date.year() >= 2020 && date.year() <= 2100 {
-                                    return Some((Some(date), None));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // 格式3: "2025-11-14" — ISO 日期（无时刻）
-    let re_iso = Regex::new(r"(\d{4})-(\d{2})-(\d{2})").unwrap();
-    if let Some(caps) = re_iso.captures(text) {
-        let y: i32 = caps.get(1)?.as_str().parse().ok()?;
-        let m: u32 = caps.get(2)?.as_str().parse().ok()?;
-        let d: u32 = caps.get(3)?.as_str().parse().ok()?;
-        if let Some(date) = NaiveDate::from_ymd_opt(y, m, d) {
-            if date.year() >= 2020 && date.year() <= 2100 {
-                return Some((Some(date), None));
-            }
-        }
-    }
-
     None
 }
 
@@ -593,9 +510,9 @@ pub(crate) fn extract_ticket_travel_date(
 /// 与铁路的 "…日 15:22开"（时刻带"开"字，格式 2 已覆盖）相反，故单独处理。
 /// 全角字符先归一化，OCR 把空格插在日期中间也能命中。
 ///
-/// ponytail: 只对 TicketChange 生效。Flight 走原有的"年月日 + 时刻"格式，
-/// 其 ISO 日期后紧跟的时刻被 test_extract_ticket_travel_date_iso_no_time
-/// 明确断言为"不提取"，此处不改变该行为。
+/// ponytail: 只对 TicketChange 生效。Flight/Train 的时刻交给 Layer 2 通用路径
+/// （★Phase 2 起 ISO 日期后紧跟的时刻也会被提取，见
+/// test_extract_ticket_travel_date_iso_with_time）；本函数保留为退票费的专门保证。
 fn extract_ticket_change_datetime(
     text: &str,
     category: &InvoiceCategory,
@@ -1008,15 +925,6 @@ fn normalize_fullwidth(s: &str) -> String {
         })
         .collect();
     squeeze_date_spaces(&s)
-}
-
-/// 去除 数字 与 年/月/日/号 之间、以及 年/月/日/号 与 数字 之间的空白（可含换行，OCR 分行）；
-/// 只紧贴日期字符，不影响 "共 3 天"、"押金 500 元" 等其他空格
-fn squeeze_date_spaces(s: &str) -> String {
-    let digit_then_unit = Regex::new(r"(\d)\s+([年月日号])").unwrap();
-    let s = digit_then_unit.replace_all(s, "${1}${2}");
-    let unit_then_digit = Regex::new(r"([年月日号])\s+(\d)").unwrap();
-    unit_then_digit.replace_all(&s, "${1}${2}").into_owned()
 }
 
 /// 由入住/离店日期构造住宿明细；离店早于入住或区间异常（超过一年）时返回 None
@@ -1753,25 +1661,18 @@ pub(crate) fn extract_amount(text: &str) -> Result<f64, String> {
         return amount_str.parse::<f64>().map_err(|e| e.to_string());
     }
 
-    // 行程单格式：合计XXX.XX元（保留两位小数要求）
-    let re_itinerary = Regex::new(r"合计\s*([\d,]+\.\d{2})\s*元").map_err(|e| e.to_string())?;
-    if let Some(caps) = re_itinerary.captures(text) {
-        let amount_str = caps[1].replace(",", "");
-        return amount_str.parse::<f64>().map_err(|e| e.to_string());
+    // 行程单格式：合计XXX.XX元（保留两位小数要求）——与行程单侧共用同一实现
+    if let Some(v) = crate::parser::amount_util::total_with_yuan(text) {
+        return Ok(v);
     }
 
     // Step 2.5: 区域内裸两位小数（无¥），取最大值，排除>1e6（税号）
-    // 限制数字长度1-7位，避免匹配税号等长数字
-    let re_step25 = Regex::new(r"\b([\d,]{1,7}\.\d{2})\b").map_err(|e| e.to_string())?;
-    let mut max_bare = 0.0f64;
-    for cap in re_step25.captures_iter(text) {
-        let v: f64 = cap[1].replace(",", "").parse().unwrap_or(0.0);
-        if v > max_bare && v < 1_000_000.0 {
-            max_bare = v;
-        }
-    }
-    if max_bare > 0.0 {
-        return Ok(max_bare);
+    // 用带词边界版本：单价 568.819 / 11788.990825688073 不能被截成两位小数当金额
+    if let Some(v) = crate::parser::amount_util::max_money_bounded(
+        text,
+        crate::parser::amount_util::MAX_VALID_AMOUNT,
+    ) {
+        return Ok(v);
     }
 
     // Step 3: 全文 ¥金额，取最大值（已有逻辑保留，加<1_000_000排除税号）
@@ -1794,7 +1695,11 @@ pub(crate) fn extract_seller_name(text: &str) -> String {
     // 精确匹配（原逻辑）。取最后一个匹配——增值税发票全文中买方"名称：…统一社会信用代码"
     // 先出现，卖方在后。用 .captures() 会命中买方；用 .captures_iter().last() 命中卖方。
     // ponytail: 启发式，假设卖方在买方之后；若文本顺序反转需回退到下方容忍路径。
-    let re = Regex::new(r"名称[：:]\s*(.+?)(?:\s+统一社会信用代码|\s+$)").unwrap();
+    let re = Regex::new(&format!(
+        r"{}[：:]\s*(.+?)(?:\s+统一社会信用代码|\s+$)",
+        label_util::name_pattern()
+    ))
+    .unwrap();
     if let Some(caps) = re.captures_iter(text).last() {
         let name = caps[1].trim();
         if !name.is_empty() && name.len() > 2 {
@@ -1803,7 +1708,7 @@ pub(crate) fn extract_seller_name(text: &str) -> String {
     }
     // 容空格：pdfplumber 在 CJK 字符间插入空格，如"名 称:" → 用 find_iter 找到所有"名称:"位置
     // 手动提取每个候选（regex 不支持 lookahead）
-    let re_start = Regex::new(r"名\s*称\s*[：:]").unwrap();
+    let re_start = Regex::new(&format!(r"{}[：:]", label_util::name_pattern())).unwrap();
     let re_end = Regex::new(r"\s*(?:名\s*称|统一|纳税人|电话|开户|地址|销|买|售|备)|$").unwrap();
     // 使用 layout_extractor 的统一买方关键词列表（消除重复）
     use crate::parser::layout_extractor::BUYER_KEYWORDS;
@@ -1831,8 +1736,12 @@ pub(crate) fn extract_seller_name(text: &str) -> String {
     if let Some(last) = candidates.last() {
         return last.clone();
     }
-    // 回退：尝试其他模式
-    let re2 = Regex::new(r"(?:销售方|收款单位|开票方)[：:]\s*(.+?)(?:\s|$)").unwrap();
+    // 回退：尝试其他模式。销售方标签集合来自 label_util。
+    let re2 = Regex::new(&format!(
+        r"(?:{})[：:]\s*(.+?)(?:\s|$)",
+        label_util::label_alternation(label_util::SELLER_LABELS)
+    ))
+    .unwrap();
     if let Some(caps) = re2.captures(text) {
         return caps[1].trim().to_string();
     }
@@ -1854,7 +1763,9 @@ pub(crate) fn extract_company_name_fallback(text: &str) -> Option<String> {
 }
 
 fn extract_seller_by_coords(texts: &[OcrTextItem]) -> String {
-    let re = Regex::new(r"名称[：:]\s*(\S.+)").unwrap();
+    // 值窗口「取到第一个非空白字符起的整段」是本调用点的策略；
+    // 标签本身（含 `名 称` 容空格写法）来自 label_util。
+    let re = Regex::new(&format!(r"{}[：:]\s*(\S.+)", label_util::name_pattern())).unwrap();
     let mut best_x = 0.0f64;
     let mut best_name = String::new();
     for item in texts {
@@ -2064,69 +1975,56 @@ fn extract_toll_remarks_by_coords(texts: &[OcrTextItem]) -> String {
 
 pub(crate) fn extract_item_name(text: &str) -> String {
     // 从商品明细区域提取项目名称
-    // 匹配 *服务类型* 格式
-    let re_star = Regex::new(r"\*(.+?)\*").unwrap();
-    if let Some(caps) = re_star.captures(text) {
-        return caps[1].to_string();
+    // 优先 `*税收编码简称*` 约定（Layer 1 分隔符定位，定义在 label_util）
+    if let Some(name) = label_util::starred_name(text) {
+        return name.to_string();
     }
-    // 回退：尝试其他模式
-    let re = Regex::new(r"(?:项目名称|货物或应税劳务|商品名称)[：:]\s*(.+?)(?:\s|$)").unwrap();
+    // 回退：按标签取值。标签集合来自 label_util（与区域切分处共用同一份），
+    // 值窗口「取到空白为止」是本调用点的定位策略。
+    let re = Regex::new(&format!(
+        r"(?:{})[：:]\s*(.+?)(?:\s|$)",
+        label_util::label_alternation(label_util::ITEM_NAME_LABELS)
+    ))
+    .unwrap();
     if let Some(caps) = re.captures(text) {
         return caps[1].trim().to_string();
     }
     String::new()
 }
 
-fn extract_date(text: &str) -> chrono::NaiveDate {
-    // 四字年份："2026年05月06日"
-    let re = Regex::new(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日").unwrap();
-    if let Some(caps) = re.captures(text) {
-        let y: i32 = caps[1].parse().unwrap_or(2025);
-        let m: u32 = caps[2].parse().unwrap_or(1);
-        let d: u32 = caps[3].parse().unwrap_or(1);
-        return chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap_or_default();
+/// 开票日期（`Option` 版，供 pipeline 与文本路径共用）。
+///
+/// Layer 1 优先：发票号/开票日期**不在**任何表格单元格内，只能全文定位，
+/// 因此先按「开票日期：」标签取值，标签缺失时才退回全文首个日期。
+/// 值解析一律交给 Layer 2——本函数不含任何日期格式正则。
+///
+/// 历史：同一字段此前有两套实现（本文件的 `extract_date` 与
+/// `invoice_pipeline::build_invoice_from_cells` 里的内联正则），
+/// 支持的长度约束与格式并不一致。
+pub(crate) fn extract_invoice_date(text: &str) -> Option<NaiveDate> {
+    if let Some(value) = label_util::value_after_label(text, label_util::ISSUE_DATE_LABELS) {
+        if let Some(hit) = datetime_util::parse_date_time(value, YearAnchor::CurrentOrPrev) {
+            return Some(hit.date);
+        }
     }
-    // 两字年份："20年06月05日" → 2000 + 20 = 2020
-    let re_short = Regex::new(r"(\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日").unwrap();
-    if let Some(caps) = re_short.captures(text) {
-        let y: i32 = 2000 + caps[1].parse::<i32>().unwrap_or(25);
-        let m: u32 = caps[2].parse().unwrap_or(1);
-        let d: u32 = caps[3].parse().unwrap_or(1);
-        return chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap_or_default();
-    }
-    let re2 = Regex::new(r"(\d{4})-(\d{2})-(\d{2})").unwrap();
-    if let Some(caps) = re2.captures(text) {
-        let y: i32 = caps[1].parse().unwrap_or(2025);
-        let m: u32 = caps[2].parse().unwrap_or(1);
-        let d: u32 = caps[3].parse().unwrap_or(1);
-        return chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap_or_default();
-    }
-    chrono::NaiveDate::default()
+    datetime_util::parse_date_time(text, YearAnchor::CurrentOrPrev).map(|h| h.date)
 }
 
+/// 开票日期（缺省值版）：文本路径历史上以 `NaiveDate::default()` 表示解析失败，
+/// 调用方（后续日期比较）依赖该缺省值，故保留原签名。
+fn extract_date(text: &str) -> chrono::NaiveDate {
+    extract_invoice_date(text).unwrap_or_default()
+}
+
+/// 发票号码。
+///
+/// 4 个历史分支（普通 / 容空格 / 反向 / 反向容空格）已收口到 [`id_util`]：
+/// 「标签含空格」不是一种新格式，只是同一个标签在脏文本里的样子（Layer 1）；
+/// 数字长度约束只有 `id_util::INVOICE_NO` 一个来源（Layer 2）。
 fn extract_invoice_number(text: &str) -> String {
-    // 正常模式：发票号码：12345678
-    let re = Regex::new(r"(?:发票号码|No)[：:]\s*(\d+)").unwrap();
-    if let Some(caps) = re.captures(text) {
-        return caps[1].to_string();
-    }
-    // 容空格模式：pdfplumber 中 CJK 间有空格如"发 票 号 码:32092584"
-    let re_space = Regex::new(r"发\s*票\s*号\s*码[：:]?\s*(\d+)").unwrap();
-    if let Some(caps) = re_space.captures(text) {
-        return caps[1].to_string();
-    }
-    // 反向模式：PDF文字提取时列顺序可能颠倒，号码出现在标签之前
-    // 例如：...26512000001728418261发票号码：...
-    let re_rev = Regex::new(r"(\d{8,20})\s*发票号码").unwrap();
-    if let Some(caps) = re_rev.captures(text) {
-        return caps[1].to_string();
-    }
-    // 反向容空格
-    let re_rev_space = Regex::new(r"(\d{8,20})\s*发\s*票\s*号\s*码").unwrap();
-    if let Some(caps) = re_rev_space.captures(text) {
-        return caps[1].to_string();
-    }
-    String::new()
+    id_util::after_label(text)
+        .or_else(|| id_util::before_label(text))
+        .unwrap_or_default()
 }
 
 pub fn classify_invoice(seller_name: &str, item_name: &str) -> InvoiceCategory {
@@ -2490,12 +2388,30 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_ticket_travel_date_iso_no_time() {
-        // 格式3: ISO 日期（行程单）→ 无时刻
+    fn test_extract_ticket_travel_date_iso_with_time() {
+        // ISO 日期＋时刻。★Phase 2 有意变更：改用 Layer 2 后，ISO 形态的时刻也会被提取。
+        // 旧实现（格式3）只匹配 `YYYY-MM-DD` 三个组，固定返回 time=None，
+        // 与「travel_time = 从票面'日期 时间'提取」的字段定义不一致；现统一由
+        // datetime_util 解析，任一格式带时刻都会提取。
         let (date, time) =
             extract_ticket_travel_date("2026-05-18 08:30 北京首都", &InvoiceCategory::Flight)
                 .expect("should extract travel_date");
         assert_eq!(date.map(|d| d.to_string()), Some("2026-05-18".to_string()));
+        assert_eq!(time, Some("08:30".to_string()));
+    }
+
+    // ── Phase 2：备注单元格入口（Layer 2 直接解析，无自定义日期正则） ──
+
+    #[test]
+    fn test_travel_date_from_remarks_cn_date() {
+        let invoice_date = NaiveDate::from_ymd_opt(2026, 10, 9).unwrap();
+        let (date, time) = travel_date_from_remarks(
+            "陈福旭 8762487150268 3U7902 长沙-成都 2026年09月27日",
+            invoice_date,
+            &InvoiceCategory::Flight,
+        )
+        .expect("备注应解析出出行日期");
+        assert_eq!(date.map(|d| d.to_string()), Some("2026-09-27".to_string()));
         assert_eq!(time, None);
     }
 
@@ -2553,6 +2469,96 @@ mod tests {
         assert!(is_ticket_like(&InvoiceCategory::Train));
         assert!(!is_ticket_like(&InvoiceCategory::Hotel));
         assert!(!is_ticket_like(&InvoiceCategory::Other));
+    }
+
+    #[test]
+    fn test_travel_date_from_remarks_slash_and_time() {
+        let invoice_date = NaiveDate::from_ymd_opt(2026, 10, 9).unwrap();
+        // 飞猪备注（斜杠）
+        let (date, _) = travel_date_from_remarks(
+            "陈福旭 (1) 2026/09/30 成都-长沙 3U8765 经济舱R",
+            invoice_date,
+            &InvoiceCategory::Flight,
+        )
+        .unwrap();
+        assert_eq!(date.map(|d| d.to_string()), Some("2026-09-30".to_string()));
+        // 带时刻
+        let (_, time) =
+            travel_date_from_remarks("2025年11月14日 15:22开", invoice_date, &InvoiceCategory::Train)
+                .unwrap();
+        assert_eq!(time, Some("15:22".to_string()));
+    }
+
+    #[test]
+    fn test_travel_date_from_remarks_year_anchored_to_invoice_date() {
+        // 无年份形式必须按**开票日期**补年，不能用系统当前年（否则历史发票错年）
+        let invoice_date = NaiveDate::from_ymd_opt(2025, 2, 1).unwrap();
+        let (date, _) = travel_date_from_remarks(
+            "航班 CA1234 01月15日 出发",
+            invoice_date,
+            &InvoiceCategory::Flight,
+        )
+        .unwrap();
+        assert_eq!(date.map(|d| d.to_string()), Some("2025-01-15".to_string()));
+        assert_ne!(
+            date.map(|d| d.year()),
+            Some(chrono::Local::now().year()),
+            "不应落到系统当前年"
+        );
+    }
+
+    #[test]
+    fn test_travel_date_from_remarks_category_gate_and_empty() {
+        let invoice_date = NaiveDate::from_ymd_opt(2026, 10, 9).unwrap();
+        // 非 Train/Flight 类别不提取
+        assert!(travel_date_from_remarks(
+            "2026年09月27日",
+            invoice_date,
+            &InvoiceCategory::Hotel
+        )
+        .is_none());
+        // 备注无日期 → None（不得退化成开票日期）
+        assert!(travel_date_from_remarks(
+            "订单号：10283153436622",
+            invoice_date,
+            &InvoiceCategory::Flight
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn test_extract_ticket_travel_date_flight_remark_cn_no_time() {
+        // 全电发票（航空运输电子客票行程单）备注栏：
+        // "陈福旭 8762487150268 3U7902 长沙-成都 2026年09月27日" — 中文年月日、无时刻、无"开"
+        let remark = "陈福旭 8762487150268 3U7902 长沙-成都 2026年09月27日";
+        let (date, time) = extract_ticket_travel_date(remark, &InvoiceCategory::Flight)
+            .expect("should extract travel_date from flight remark");
+        assert_eq!(date.map(|d| d.to_string()), Some("2026-09-27".to_string()));
+        assert_eq!(time, None);
+    }
+
+    #[test]
+    fn test_extract_ticket_travel_date_flight_skips_invoice_issue_date() {
+        // 全文含表头"开票日期：2026年10月09日"＋备注"2026年09月27日"，
+        // 必须取备注的出行日期，不能把开票日期当成出行日期
+        let text = "电子发票（普通发票）\n发票号码：26517000000688228228\n开票日期：2026年10月09日\n\
+                    *交通运输服务*机票款\n陈福旭 8762487150268 3U7902 长沙-成都 2026年09月27日\n备注\n开票人：侯丽";
+        let (date, time) =
+            extract_ticket_travel_date(text, &InvoiceCategory::Flight).expect("should extract");
+        assert_eq!(date.map(|d| d.to_string()), Some("2026-09-27".to_string()));
+        assert_eq!(time, None);
+    }
+
+    #[test]
+    fn test_extract_ticket_travel_date_flight_only_issue_date_returns_none() {
+        // 备注栏没有出行日期时，不能退化成开票日期
+        let text =
+            "电子发票（普通发票）\n发票号码：26517000000688228228\n开票日期：2026年10月09日\n\
+                    *交通运输服务*机票款\n备注\n开票人：侯丽";
+        assert!(
+            extract_ticket_travel_date(text, &InvoiceCategory::Flight).is_none(),
+            "只有开票日期时不应返回 travel_date"
+        );
     }
 
     #[test]

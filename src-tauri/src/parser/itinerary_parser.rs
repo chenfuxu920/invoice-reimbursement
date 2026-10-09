@@ -1,7 +1,10 @@
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use crate::models::invoice::Itinerary;
 use crate::ocr::OcrTextItem;
+use crate::parser::amount_util;
+use crate::parser::station_util;
 use regex::Regex;
 
 pub fn parse_itinerary_text(texts: &[OcrTextItem]) -> Vec<Itinerary> {
@@ -19,17 +22,9 @@ pub fn parse_itinerary_text(texts: &[OcrTextItem]) -> Vec<Itinerary> {
 }
 
 /// 合并换行拆分的时间：将 "MM-DD HH:\n  MM" 合并为 "MM-DD HH:MM"
-/// 解决滴滴行程单中时间列单元格内换行导致分钟丢失的问题
-fn merge_split_times(text: &str) -> String {
-    // 模式1：word-level atomized text — "06-07\n20:\n17" → "06-07 20:17"
-    let re_word =
-        Regex::new(r"(?m)^(\d{2}-\d{2})\s*\n\s*(\d{1,2}[:：])\s*\n\s*(\d{1,2})\b").unwrap();
-    let merged = re_word.replace_all(text, "$1 $2$3").to_string();
-
-    // 模式2：主行 "06-07 20:" 续行 "17 周日" → 合并为 "06-07 20:17 周日"
-    let re = Regex::new(r"(?m)(\d{2}-\d{2}\s+\d{1,2}:)\s*\n\s*(\d{1,2})(\s|$)").unwrap();
-    re.replace_all(&merged, "$1$2$3").to_string()
-}
+/// 解决滴滴行程单中时间列单元格内换行导致分钟丢失的问题。
+/// 已收口到 Layer 1.5（[`crate::parser::text_repair`]），本文件保留同名导入以免改动调用点。
+use crate::parser::text_repair::merge_split_times;
 
 fn parse_itinerary_text_impl(all_text: &str) -> Vec<Itinerary> {
     let mut itineraries = Vec::new();
@@ -532,21 +527,8 @@ fn parse_table_generic(positioned: &[PositionedText]) -> Option<Vec<Itinerary>> 
             } else {
                 collect_col_in_range(&data, station_x, col_span, y_lo, y_hi)
             };
-            let re_pickup_tft = Regex::new(r"进站[：:]\s*([^\s~出]+)").unwrap();
-            let re_dropoff_tft =
-                Regex::new(r"出站[：:]\s*([^\s~进]+)|(?:^|[^进出])站[：:]\s*([^\s~进]+)").unwrap();
-            let pickup = re_pickup_tft
-                .captures(&station_text)
-                .map(|c| c[1].to_string())
-                .unwrap_or_default();
-            let dropoff = re_dropoff_tft
-                .captures(&station_text)
-                .and_then(|c| {
-                    c.get(1)
-                        .or_else(|| c.get(2))
-                        .map(|m| m.as_str().to_string())
-                })
-                .unwrap_or_default();
+            let pickup = station_util::board(&station_text).unwrap_or_default();
+            let dropoff = station_util::alight(&station_text).unwrap_or_default();
             (pickup, dropoff, "天府通".to_string())
         } else {
             (String::new(), String::new(), String::new())
@@ -607,10 +589,10 @@ pub fn parse_itinerary_from_tables(
     tables_by_page: &[Vec<crate::pdf::text_extractor::TableInfo>],
 ) -> Option<Vec<Itinerary>> {
     let re_amount = Regex::new(r"(\d+(?:\.\d+)?)").unwrap();
-    let re_dropoff_tft = Regex::new(r"出站[：:]\s*([^\s~]+)").unwrap();
-    let re_pickup_tft = Regex::new(r"进站[：:]\s*([^\s~]+)").unwrap();
-    let re_has_time =
-        Regex::new(r"\d{2}-\d{2}\s+\d{1,2}[:：]|\d{4}-\d{2}-\d{2}\s+\d{1,2}[:：]").unwrap();
+    // 站名取值一律走 Layer 2（[`station_util`]）。此前这里用的是不含对侧标签
+    // 首字的 `[^\s~]+`，与另外 5 处不一致：`进站：A出站：B` 会被取成整段。
+    // 「该行是否含时间」改用 Layer 2 判定（原为内联的
+    // `\d{2}-\d{2}\s+\d{1,2}[:：]|\d{4}-\d{2}-\d{2}\s+\d{1,2}[:：]`）
 
     let mut all_entries: Vec<Itinerary> = Vec::new();
 
@@ -677,7 +659,9 @@ pub fn parse_itinerary_from_tables(
                         .map(|c| c.line_text.as_str())
                         .collect::<Vec<_>>()
                         .join(" ");
-                    if re_has_time.is_match(&row_text) && re_amount.is_match(&row_text) {
+                    if crate::parser::datetime_util::has_datetime_with_time(&row_text)
+                        && re_amount.is_match(&row_text)
+                    {
                         // 完整行程被压成 1-cell：说明 find_tables 把该页表格拆碎了
                         // （如天府通 3 行被拆成"2 行部分表 + 1 行 1-cell 表"）。
                         // 此时保留部分表结果会丢行程（历史 bug：天府通 3 笔只出 2 笔），
@@ -697,15 +681,15 @@ pub fn parse_itinerary_from_tables(
                         .join(" ");
                     let last = entries.last_mut().unwrap();
                     // 续行含"出站：XX"补 dropoff
-                    if let Some(c) = re_dropoff_tft.captures(&cont_text) {
+                    if let Some(name) = station_util::alight_full(&cont_text) {
                         if last.dropoff.is_empty() {
-                            last.dropoff = c[1].to_string();
+                            last.dropoff = name;
                         }
                     }
                     // 续行含"进站：XX"补 pickup
-                    if let Some(c) = re_pickup_tft.captures(&cont_text) {
+                    if let Some(name) = station_util::board(&cont_text) {
                         if last.pickup.is_empty() {
-                            last.pickup = c[1].to_string();
+                            last.pickup = name;
                         }
                     }
                     continue;
@@ -758,17 +742,13 @@ pub fn parse_itinerary_from_tables(
                         // 去换行：折行的"出\n站：天宇路"恢复为"出站：天宇路"，高德地址折行合并
                         let text = cell.line_text.replace('\n', "").trim().to_string();
                         // 天府通"进站：XX"（简单无空格）
-                        if let Some(c) = re_pickup_tft.captures(&text) {
-                            return c[1].to_string();
+                        if let Some(name) = station_util::board(&text) {
+                            return name;
                         }
                         // 天府通同一列"进出站/线路"格式："进站：XX ~ 出站：YY"
                         if text.contains('~') {
                             if let Some(first) = text.split('~').next() {
-                                let cleaned = first
-                                    .trim()
-                                    .trim_start_matches("进站：")
-                                    .trim_start_matches("进站:")
-                                    .trim();
+                                let cleaned = strip_station_label(first, "进站");
                                 if !cleaned.is_empty() {
                                     return cleaned.to_string();
                                 }
@@ -786,17 +766,13 @@ pub fn parse_itinerary_from_tables(
                     .map(|cell| {
                         let text = cell.line_text.replace('\n', "").trim().to_string();
                         // 天府通"出站：XX"（简单无空格）
-                        if let Some(c) = re_dropoff_tft.captures(&text) {
-                            return c[1].to_string();
+                        if let Some(name) = station_util::alight_full(&text) {
+                            return name;
                         }
                         // 天府通同一列"进出站/线路"格式："进站：XX ~ 出站：YY"
                         if text.contains('~') {
                             if let Some(last) = text.split('~').last() {
-                                let cleaned = last
-                                    .trim()
-                                    .trim_start_matches("出站：")
-                                    .trim_start_matches("出站:")
-                                    .trim();
+                                let cleaned = strip_station_label(last, "出站");
                                 if !cleaned.is_empty() {
                                     return cleaned.to_string();
                                 }
@@ -948,16 +924,11 @@ pub fn compute_incomplete_fields(entries: &mut [Itinerary]) {
     }
 }
 
+/// 文本是否以日期开头（时间列筛选用）。
+/// Layer 2 委托：格式知识收口在 [`crate::parser::datetime_util`]，
+/// 本文件不再自带 `^\d{4}-\d{2}-\d{2}` 等 4 条判定正则。
 fn looks_like_datetime(text: &str) -> bool {
-    let re_full = Regex::new(r"^\d{4}-\d{2}-\d{2}").unwrap();
-    let re_short_digit = Regex::new(r"^\d{2}-\d{2}\d").unwrap();
-    let re_short_colon = Regex::new(r"^\d{2}-\d{2}\s*\d{0,2}[:：]").unwrap();
-    // ponytail: bare "MM-DD" date — pdfplumber splits "06-23" and "09:" into separate words
-    let re_short_bare = Regex::new(r"^\d{2}-\d{2}$").unwrap();
-    re_full.is_match(text)
-        || re_short_digit.is_match(text)
-        || re_short_colon.is_match(text)
-        || re_short_bare.is_match(text)
+    crate::parser::datetime_util::starts_with_datetime(text)
 }
 
 fn clean_time_text(text: &str) -> String {
@@ -1224,23 +1195,24 @@ pub fn enrich_itinerary_years(entries: &mut [Itinerary], all_text: &str) {
 }
 
 fn extract_pickup(text: &str) -> String {
-    let re_tft = Regex::new(r"进站[：:]\s*([^\s~出]+)").unwrap();
-    if let Some(c) = re_tft.captures(text) {
-        return c[1].to_string();
-    }
-    text.trim().to_string()
+    station_util::board(text).unwrap_or_else(|| text.trim().to_string())
 }
 
 fn extract_dropoff(text: &str) -> String {
-    let re_tft_full = Regex::new(r"出站[：:]\s*([^\s~进]+)").unwrap();
-    let re_tft_short = Regex::new(r"(?:^|[^进出])站[：:]\s*([^\s~进]+)").unwrap();
-    if let Some(c) = re_tft_full.captures(text) {
-        return c[1].to_string();
+    station_util::alight(text).unwrap_or_else(|| text.trim().to_string())
+}
+
+/// 剥掉站名前的「进站：/出站：」标签（中英文冒号、折行残留空白都兼容）。
+/// 用于「进出站同列、以 `~` 分隔」的兜底路径——该路径已经按 `~` 定位到一侧，
+/// 剩下的事只是去掉标签，不需要再走一遍 Layer 2 的取值。
+fn strip_station_label<'a>(side: &'a str, label: &str) -> &'a str {
+    let s = side.trim();
+    for sep in ["：", ":"] {
+        if let Some(rest) = s.strip_prefix(label).and_then(|r| r.strip_prefix(sep)) {
+            return rest.trim();
+        }
     }
-    if let Some(c) = re_tft_short.captures(text) {
-        return c[1].to_string();
-    }
-    text.trim().to_string()
+    s
 }
 
 fn find_header(positioned: &[PositionedText]) -> Option<Vec<&PositionedText>> {
@@ -1364,9 +1336,13 @@ fn find_col_x(header: &[&PositionedText], keywords: &[&str]) -> Option<f64> {
 ///
 /// 每行必定包含：进站：XX、时间、金额、出站/站：YY
 fn parse_tianfutong_format(all_text: &str) -> Vec<Itinerary> {
-    let re_line = Regex::new(
-        r"进站[：:]\s*(\S+).*?(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}).*?(\d+(?:\.\d+)?)\s*(?:~\s*)?(?:出站|站)[：:]\s*(\S+)"
-    ).unwrap();
+    // 行结构（标签 + 时间 + 金额 + 出站标签的固定顺序）留在本处：
+    // 这是 Layer 1 的行内定位。两端的**站名词法**取自 Layer 2，避免再写一份 `\S+`。
+    let re_line = Regex::new(&format!(
+        r"进站[：:]\s*({st}).*?(\d{{4}}-\d{{2}}-\d{{2}}\s+\d{{2}}:\d{{2}}:\d{{2}}).*?(\d+(?:\.\d+)?)\s*(?:~\s*)?(?:出站|站)[：:]\s*({st})",
+        st = station_util::STATION
+    ))
+    .unwrap();
 
     let mut entries = Vec::new();
     for cap in re_line.captures_iter(all_text) {
@@ -1482,9 +1458,9 @@ pub fn cross_validate_amounts(entries: &mut [Itinerary], fallback_texts: &[OcrTe
 
 /// 从 date_time 字符串中提取 MM-DD 日期前缀
 /// "04-27 08:??" → "04-27", "2026-04-27 08:42" → "04-27", "成都" → None
+/// Layer 2 委托（原为 `(?:\d{4}-)?(\d{2}-\d{2})` 截取正则）
 fn extract_date_prefix(dt: &str) -> Option<String> {
-    let re = Regex::new(r"(?:\d{4}-)?(\d{2}-\d{2})").ok()?;
-    re.captures(dt).map(|c| c[1].to_string())
+    crate::parser::datetime_util::extract_month_day(dt)
 }
 
 fn extract_reference_amounts_ordered(all_text: &str) -> Vec<f64> {
@@ -1616,19 +1592,21 @@ fn extract_reference_times_ordered(all_text: &str) -> Vec<String> {
     results
 }
 
+/// 时刻是否不可用（需要由参考文本修正）。
+/// 判据 = 没有**完整时刻**（`HH:MM`，分钟是真实数字）：OCR 残缺的 `MM-DD HH:??`、
+/// 纯日期、以及 `成都A428`/`042708` 这类乱码都算不可用。
+/// Layer 2 委托（原为 3 条 `\d{1,2}:\d{2}` / `\d{2}-\d{2}\s+\d{1,2}:\d{2}` / `\d{2,4}-\d{2}-\d{2}` 组合判定）
 fn is_time_garbled(dt: &str) -> bool {
-    // 检查是否为合法的日期时间格式（允许短格式 "MM-DD HH:MM" 和完整格式 "YYYY-MM-DD HH:MM"）
-    // 只有真正乱码的时间（OCR 错误如 "成都A428"、"042708"）才需替换
-    let re_valid = Regex::new(r"\d{1,2}:\d{2}").unwrap();
-    let re_short = Regex::new(r"\d{2}-\d{2}\s+\d{1,2}:\d{2}").unwrap();
-    let re_full = Regex::new(r"\d{2,4}-\d{2}-\d{2}").unwrap();
-    !(re_short.is_match(dt) || (re_full.is_match(dt) && re_valid.is_match(dt)))
+    !crate::parser::datetime_util::has_complete_time(dt)
 }
 
 /// 从行程单文本中提取印制的合计金额
 /// 支持格式：
 ///   - "合计 XXX.XX 元" / "合计XXX.XX元"（滴滴、天府通）
 ///   - "合计金额：XXX.XX" / "合计：XXX.XX"（高德）
+///
+/// 两种形态的**金额词法**都来自 Layer 2（[`amount_util::total_with_yuan`] /
+/// [`amount_util::MONEY`]）；这里保留的只是「哪个标签 + 先试哪种形态」的定位顺序。
 pub fn extract_itinerary_printed_total(texts: &[OcrTextItem]) -> Option<f64> {
     let all_text: String = texts
         .iter()
@@ -1637,28 +1615,32 @@ pub fn extract_itinerary_printed_total(texts: &[OcrTextItem]) -> Option<f64> {
         .join(" ");
 
     // 格式1: "合计 XXX.XX 元" / "合计XXX.XX元"（滴滴、天府通）
-    let re1 = regex::Regex::new(r"合计\s*([\d,]+\.\d{2})\s*元").unwrap();
-    if let Some(cap) = re1.captures(&all_text) {
-        let amount_str = cap[1].replace(',', "");
-        if let Ok(amount) = amount_str.parse::<f64>() {
-            if amount > 0.0 {
-                return Some(amount);
-            }
-        }
+    if let Some(v) = amount_util::total_with_yuan(&all_text).filter(|v| *v > 0.0) {
+        return Some(v);
     }
 
-    // 格式2: "合计金额：XXX.XX" / "合计：XXX.XX"（高德）
-    let re2 = regex::Regex::new(r"合计[金额]*[：:]\s*([\d,]+\.\d{2})").unwrap();
-    if let Some(cap) = re2.captures(&all_text) {
-        let amount_str = cap[1].replace(',', "");
-        if let Ok(amount) = amount_str.parse::<f64>() {
-            if amount > 0.0 {
-                return Some(amount);
-            }
-        }
+    // 格式2: "合计金额：XXX.XX" / "合计：XXX.XX"（高德）。
+    // 「合计[金额]?[：:]」是标签定位（Layer 1），金额词法仍取自 `amount_util::MONEY`，
+    // 故此处用 format! 拼装而非再写一份两位小数字面量。
+    if let Some(v) = total_after_label(&all_text).filter(|v| *v > 0.0) {
+        return Some(v);
     }
 
     None
+}
+
+/// 「合计金额：XXX.XX」/「合计：XXX.XX」——高德行程单形态（冒号锚定，无「元」后缀）
+fn total_after_label(text: &str) -> Option<f64> {
+    let re = total_after_label_re();
+    re.captures(text)
+        .and_then(|c| amount_util::parse_money(&c[1]))
+}
+
+fn total_after_label_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(&format!(r"合计[金额]*[：:]\s*({})", amount_util::MONEY)).unwrap()
+    })
 }
 
 /// 用行程单印制的合计金额交叉验证并修正单条 OCR 行程金额

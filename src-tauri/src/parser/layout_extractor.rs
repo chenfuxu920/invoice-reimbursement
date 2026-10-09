@@ -766,20 +766,8 @@ pub fn extract_amount_by_coords_with_tuning(words: &[Word], tuning: &LayoutTunin
 
     // 4. Extract 2-decimal amounts, exclude > max_valid_amount (tax IDs), take max
     //   价税合计 = 含税总额, always >= tax-exclusive amount, so max is correct
-    let re = regex::Regex::new(r"([\d,]+\.\d{2})").ok()?;
-    let mut max_amount: f64 = 0.0;
-    for caps in re.captures_iter(&text) {
-        let v: f64 = caps[1].replace(",", "").parse().unwrap_or(0.0);
-        if v > max_amount && v < tuning.max_valid_amount {
-            max_amount = v;
-        }
-    }
-
-    if max_amount > 0.0 {
-        Some(max_amount)
-    } else {
-        None
-    }
+    //   金额语法与解析收口在 Layer 2（amount_util），本处只保留「坐标带内取最大」的策略
+    crate::parser::amount_util::max_money(&text, tuning.max_valid_amount)
 }
 
 // ── Word-to-OcrTextItem Conversion ─────────────────────────────────────
