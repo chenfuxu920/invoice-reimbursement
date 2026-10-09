@@ -1708,7 +1708,7 @@ pub(crate) fn extract_seller_name(text: &str) -> String {
     }
     // 容空格：pdfplumber 在 CJK 字符间插入空格，如"名 称:" → 用 find_iter 找到所有"名称:"位置
     // 手动提取每个候选（regex 不支持 lookahead）
-    let re_start = Regex::new(&format!(r"{}[：:]", label_util::name_pattern())).unwrap();
+    let re_start = Regex::new(&format!(r"{}\s*[：:]", label_util::name_pattern())).unwrap();
     let re_end = Regex::new(r"\s*(?:名\s*称|统一|纳税人|电话|开户|地址|销|买|售|备)|$").unwrap();
     // 使用 layout_extractor 的统一买方关键词列表（消除重复）
     use crate::parser::layout_extractor::BUYER_KEYWORDS;
@@ -2722,6 +2722,17 @@ mod tests {
     fn test_extract_seller_name_with_spaces() {
         // Bug: pdfplumber inserts spaces in CJK text "名 称:"
         let text = "名 称: 长沙市轨道交通运营有限公司销 备纳税人识别号";
+        let result = extract_seller_name(text);
+        assert_eq!(result, "长沙市轨道交通运营有限公司");
+    }
+    #[test]
+    fn test_extract_seller_name_space_before_colon() {
+        // 回归：冒号**前**也可能有空格（"名 称 : 长沙市…"）。
+        // 分层重构把容空格路径的 `名\s*称\s*[：:]` 写成了 `名\s*称[：:]`，
+        // 丢掉了「称」与冒号之间的 `\s*`，主路径与容空格路径双双失配
+        // → 销售方取空 → pipeline 退回 OCR 重解析。真实票面鲜见该形态，
+        // 全量快照比对（约 50 份真实样本）未覆盖，故在此显式锁定。
+        let text = "名 称 : 长沙市轨道交通运营有限公司销 备纳税人识别号";
         let result = extract_seller_name(text);
         assert_eq!(result, "长沙市轨道交通运营有限公司");
     }
