@@ -1,9 +1,10 @@
 <template>
   <Teleport to="body">
-    <div v-if="visible" class="fixed inset-0 bg-slate-900/40 z-[60] flex items-center justify-center p-4"
+    <div v-if="visible" class="fixed inset-0 bg-slate-900/40 z-[60] flex items-end sm:items-center justify-center sm:p-4"
          @click.self="$emit('cancel')">
-      <div class="bg-white/95 rounded-2xl shadow-card-lg animate-scale-in w-[760px] max-w-full max-h-[85vh] flex flex-col">
-        <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0">
+      <div class="bg-[#fffdf7] rounded-t-2xl sm:rounded-[10px] border border-slate-200 shadow-card-lg animate-sheet-up sm:animate-scale-in w-full sm:w-[760px] max-w-full max-h-[88vh] flex flex-col">
+        <div class="sm:hidden flex justify-center pt-2.5 shrink-0"><span class="w-10 h-1 rounded-full bg-slate-300" /></div>
+        <div class="flex items-center justify-between px-5 py-4 border-b border-dashed border-slate-200 shrink-0">
           <div class="flex items-center gap-2">
             <h2 class="text-base font-semibold text-slate-800">确认水单文件</h2>
             <span v-if="readyCount" class="chip bg-primary-50 text-primary-700 border border-primary-200/70">{{ readyCount }} 份</span>

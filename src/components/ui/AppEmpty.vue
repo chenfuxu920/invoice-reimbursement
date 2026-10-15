@@ -1,12 +1,12 @@
 <template>
-  <div class="relative flex flex-col items-center justify-center py-14 text-center overflow-hidden">
-    <div class="absolute -top-10 -left-10 w-40 h-40 rounded-full bg-primary-200/30 pointer-events-none" />
-    <div class="absolute -bottom-12 -right-8 w-44 h-44 rounded-full bg-accent-400/20 pointer-events-none" />
-    <div class="relative w-16 h-16 rounded-2xl bg-gradient-to-br from-primary-50 to-accent-400/20 border border-primary-100 flex items-center justify-center text-primary-500 mb-4 animate-float">
-      <component :is="iconComponent" :size="28" />
+  <div class="flex flex-col items-center justify-center py-14 text-center">
+    <!-- 虚线圆 + 图标：空状态也要有教育意义，不做花哨装饰 -->
+    <div class="w-16 h-16 rounded-full border-2 border-dashed border-slate-300 flex items-center justify-center text-slate-400 mb-4">
+      <component :is="iconComponent" :size="26" />
     </div>
-    <p class="relative text-sm text-slate-500 max-w-xs mb-4">{{ message }}</p>
-    <div class="relative">
+    <p class="font-display text-base font-bold text-slate-700 mb-1">{{ title }}</p>
+    <p class="text-sm text-slate-500 max-w-xs mb-4 leading-relaxed">{{ message }}</p>
+    <div>
       <slot />
     </div>
   </div>
@@ -14,13 +14,13 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Inbox, Link2, Download, Bug, Search, AlertTriangle } from 'lucide-vue-next'
+import { Inbox, Link2, Download, Bug, Search, AlertTriangle, Archive } from 'lucide-vue-next'
 import type { IconName } from './AppIcon.vue'
 
-const props = withDefaults(defineProps<{ icon?: IconName; message: string }>(), { icon: 'alert' })
+const props = withDefaults(defineProps<{ icon?: IconName; title?: string; message: string }>(), { icon: 'alert', title: '' })
 
 const MAP: Record<IconName, unknown> = {
-  home: Inbox, upload: Inbox, link: Link2, download: Download, debug: Bug,
+  home: Archive, upload: Inbox, link: Link2, download: Download, debug: Bug,
   eye: Search, doc: Inbox, image: Inbox, table: Inbox, x: Inbox,
   'chevron-down': Search, plus: Search, spinner: Search, check: Inbox, alert: AlertTriangle,
   train: Search, plane: Search, shield: Search, swap: Search, car: Search,

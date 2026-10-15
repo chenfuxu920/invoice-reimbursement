@@ -1,7 +1,8 @@
 <template>
-  <div v-if="visible" class="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50" @click.self="$emit('close')">
-    <div class="bg-white/95 rounded-2xl shadow-card-lg animate-scale-in w-[900px] max-h-[85vh] flex flex-col">
-      <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0">
+  <div v-if="visible" class="fixed inset-0 bg-slate-900/40 flex items-end sm:items-center justify-center z-50 sm:p-4" @click.self="$emit('close')">
+    <div class="bg-[#fffdf7] rounded-t-2xl sm:rounded-[10px] border border-slate-200 shadow-card-lg animate-sheet-up sm:animate-scale-in w-full sm:w-[900px] max-h-[88vh] flex flex-col">
+      <div class="sm:hidden flex justify-center pt-2.5 shrink-0"><span class="w-10 h-1 rounded-full bg-slate-300" /></div>
+      <div class="flex items-center justify-between px-5 py-4 border-b border-dashed border-slate-200 shrink-0">
         <h2 class="text-base font-semibold text-slate-800">手动填写发票信息</h2>
         <button class="text-slate-400 hover:text-slate-600" aria-label="关闭" @click="$emit('close')">
           <AppIcon name="x" :size="16" />

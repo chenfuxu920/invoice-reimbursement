@@ -1,29 +1,52 @@
 <template>
-  <div class="max-w-4xl mx-auto px-5 py-6 pb-10">
-    <div class="flex flex-wrap items-center justify-between gap-3 mb-6 animate-fade-in-up">
+  <div class="max-w-5xl mx-auto px-4 sm:px-5 py-6 pb-10">
+    <!-- 页头 -->
+    <div class="flex flex-wrap items-end justify-between gap-3 mb-6 animate-fade-in-up">
       <div>
-        <h2 class="font-display text-2xl font-extrabold text-slate-900">打包导出</h2>
-        <p class="text-sm text-slate-500 mt-1">按出差分趟归档，一键生成报销材料</p>
+        <h2 class="font-display text-2xl font-bold text-slate-900">行程档案</h2>
+        <p class="text-sm text-slate-500 mt-1">每一趟出差一份档案：票据、报销单、导出材料都在里面</p>
       </div>
+      <AppButton variant="primary" @click="$router.push('/inbox')">
+        <Inbox :size="15" />
+        去收集箱
+      </AppButton>
     </div>
 
-    <AppEmpty v-if="matchStore.matches.length === 0" icon="download" message="请先在核对匹配页完成发票与账单的匹配" class="animate-fade-in-up">
-      <AppButton variant="primary" @click="$router.push('/match')">去核对匹配</AppButton>
+    <!-- 空状态：无匹配数据时引导去收集箱 -->
+    <AppEmpty v-if="matchStore.matches.length === 0" icon="home"
+              title="档案架还是空的"
+              message="先把发票和支付账单收进收集箱，自动匹配后行程档案会自动出现在这里。">
+      <AppButton variant="primary" @click="$router.push('/inbox')">
+        <Inbox :size="15" /> 去收集票据
+      </AppButton>
     </AppEmpty>
 
     <template v-else>
-      <!-- 匹配摘要（小芯片行） -->
-      <div class="flex flex-wrap items-center gap-2 mb-6 animate-fade-in-up">
-        <span class="chip bg-white text-slate-600 border border-slate-200 shadow-card"><CheckCircle2 :size="13" class="text-emerald-500" /> 已匹配 {{ matchStore.matches.length }}</span>
-        <span v-if="matchStore.unmatchedInvoices.length" class="chip bg-amber-50 text-amber-700 border border-amber-200/70"><AlertTriangle :size="13" /> 未匹配发票 {{ matchStore.unmatchedInvoices.length }}</span>
-        <span v-if="matchStore.unmatchedPayments.length" class="chip bg-slate-50 text-slate-600 border border-slate-200/70">未匹配支付 {{ matchStore.unmatchedPayments.length }}</span>
-        <span class="chip bg-white text-slate-600 border border-slate-200 shadow-card"><Package :size="13" class="text-primary-600" /> 出差 {{ matchStore.trips.length }} 趟</span>
-        <span v-if="stayMismatchCount" class="chip bg-amber-50 text-amber-700 border border-amber-200/70"><AlertTriangle :size="13" /> 住宿天数不符 {{ stayMismatchCount }} 趟</span>
+      <!-- 统计卡行：已匹配 / 待处理 / 出差趟数 / 报销合计（藏青渐变） -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6 animate-fade-in-up">
+        <div class="card p-4 sm:p-5">
+          <p class="text-xs text-slate-500">已匹配票据</p>
+          <p class="num text-xl font-bold text-slate-900 mt-1.5">{{ matchStore.matches.length }}</p>
+        </div>
+        <div class="card p-4 sm:p-5">
+          <p class="text-xs text-slate-500">待处理</p>
+          <p class="num text-xl font-bold mt-1.5" :class="pendingCount ? 'text-amber-700' : 'text-slate-900'">{{ pendingCount }}</p>
+          <p v-if="stayMismatchCount" class="text-[11px] text-amber-600 mt-1">含住宿天数不符 {{ stayMismatchCount }} 趟</p>
+        </div>
+        <div class="card p-4 sm:p-5">
+          <p class="text-xs text-slate-500">出差趟数</p>
+          <p class="num text-xl font-bold text-slate-900 mt-1.5">{{ matchStore.trips.length }}</p>
+        </div>
+        <div class="rounded-[10px] p-4 sm:p-5 text-white shadow-card"
+               style="background: linear-gradient(135deg, #a53f2b 0%, #5d281d 100%)">
+          <p class="text-xs text-white/70">报销合计</p>
+          <p class="num text-xl font-bold mt-1.5">¥{{ totalAmount.toFixed(2) }}</p>
+        </div>
       </div>
 
       <!-- 分趟工具栏：存在待调整票据时提供出发城市重匹配 -->
       <div v-if="hasUnassignedTickets"
-           class="card p-5 mb-6 flex flex-wrap items-center gap-3 animate-fade-in-up">
+           class="card p-4 sm:p-5 mb-6 flex flex-wrap items-center gap-3 animate-fade-in-up">
         <div class="flex items-center gap-2">
           <label class="text-sm text-slate-600">出发城市</label>
           <input v-model="originInput" class="input !w-36 !py-1.5" placeholder="如：长沙" />
@@ -37,10 +60,10 @@
 
       <!-- 一键导出所有出差 -->
       <div v-if="matchStore.trips.length"
-           class="card card-hover p-5 mb-6 flex flex-wrap items-center justify-between gap-4 animate-fade-in-up"
+           class="card card-hover p-4 sm:p-5 mb-6 flex flex-wrap items-center justify-between gap-4 animate-fade-in-up"
            style="animation-delay: 60ms">
         <div class="flex items-center gap-3 min-w-0">
-          <span class="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white shadow-glow-sm flex items-center justify-center shrink-0">
+          <span class="w-11 h-11 rounded-lg bg-primary-700 text-[#fdf9f3] shadow-glow-sm flex items-center justify-center shrink-0 -rotate-3">
             <FileDown :size="20" />
           </span>
           <div class="min-w-0">
@@ -60,14 +83,14 @@
 
       <!-- 报销人信息（自动持久化，导出时填入报销材料） -->
       <div v-if="matchStore.trips.length"
-           class="card p-5 mb-6 animate-fade-in-up"
+           class="card p-4 sm:p-5 mb-6 animate-fade-in-up"
            style="animation-delay: 120ms">
         <div class="flex items-center gap-2 mb-1">
-          <ClipboardList :size="16" class="text-primary-600" />
+          <ClipboardList :size="16" class="text-primary-700" />
           <h3 class="font-display text-sm font-bold text-slate-800">报销人信息</h3>
         </div>
         <p class="text-xs text-slate-400 mb-4">姓名、部门与同行人数将自动填入导出的报销材料</p>
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label class="block text-sm font-medium text-slate-600 mb-1.5">姓名</label>
             <input v-model="profile.name" class="input" placeholder="请输入姓名" />
@@ -83,43 +106,40 @@
         </div>
       </div>
 
-      <!-- 分趟封面档案卡列表 -->
-      <div class="space-y-6 mb-6">
-        <TripCard
+      <!-- 行程档案卡列表 -->
+      <div v-if="matchStore.trips.length" class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+        <TripArchiveCard
           v-for="(trip, idx) in matchStore.trips"
           :key="trip.id"
           :trip="trip"
           :index="idx + 1"
-          :other-trips="otherTrips(trip)"
-          :style="{ animationDelay: `${idx * 90}ms` }"
+          :style="{ animationDelay: `${idx * 80}ms` }"
           class="animate-fade-in-up"
-          @move="handleMove"
-          @form-update="handleTripFormUpdate"
+          @open="(id) => $router.push(`/trip/${id}`)"
         />
       </div>
 
-      <!-- 待调整区 -->
+      <!-- 未归档区：已匹配但未归入任何一趟 -->
       <div v-if="matchStore.unassigned.length"
-           class="card border-amber-200/80 bg-gradient-to-br from-amber-50/80 to-orange-50/40 p-5 mb-6 animate-fade-in-up">
+           class="card border-amber-200/80 bg-amber-50/50 p-4 sm:p-5 mb-6 animate-fade-in-up">
         <div class="flex items-center gap-2 mb-1">
-          <AlertTriangle :size="16" class="text-amber-500" />
-          <h3 class="font-display text-base font-bold text-amber-800">待调整（{{ matchStore.unassigned.length }}）</h3>
+          <AlertTriangle :size="16" class="text-amber-600" />
+          <h3 class="font-display text-base font-bold text-amber-900">未归档（{{ matchStore.unassigned.length }}）</h3>
         </div>
-        <p class="text-xs text-amber-700 mb-4 leading-relaxed">
+        <p class="text-xs text-amber-800 mb-4 leading-relaxed">
           以下发票已匹配支付记录，但尚未归入任何一趟出差，每行注明了未归入的原因。可移入某趟；票据可「新建出差」；确认不需要的发票可直接删除。
         </p>
         <div class="space-y-2">
           <div v-for="m in matchStore.unassigned" :key="m.invoice_id"
-               class="group bg-white/80 rounded-xl border border-amber-100 cursor-pointer hover:bg-white hover:shadow-card transition-all"
+               class="group bg-[#fffdf7] rounded-lg border border-amber-100 cursor-pointer hover:border-amber-300 hover:shadow-card transition-all"
                @click="openDetail(m.invoice)">
             <div class="flex flex-wrap items-center gap-2 px-4 pt-2.5 pb-1.5 text-sm">
               <span class="w-20 shrink-0 text-xs font-medium chip border" :class="getCategoryBadgeClass(m.invoice.category)">
                 {{ CATEGORY_LABELS[m.invoice.category] }}
               </span>
               <span class="text-slate-500 truncate flex-1 min-w-24">{{ m.invoice.seller_name || m.invoice.invoice_number || m.invoice.id }}</span>
-              <span class="text-slate-500 shrink-0">{{ m.invoice.travel_date || m.invoice.date }}</span>
-              <span class="font-semibold text-slate-800 shrink-0 tabular-nums">¥{{ m.invoice.amount.toFixed(2) }}</span>
-              <span class="text-primary-600 text-xs shrink-0">详情</span>
+              <span class="text-slate-500 shrink-0 num">{{ m.invoice.travel_date || m.invoice.date }}</span>
+              <span class="font-semibold text-slate-800 shrink-0 num">¥{{ m.invoice.amount.toFixed(2) }}</span>
               <WaterBillManager compact :invoice="m.invoice" @save="(bills) => handleWaterBillSave({ ...m.invoice, water_bills: bills })" />
               <AppButton v-if="isTicket(m.invoice)" variant="primary" size="sm" @click.stop="handleCreateTrip(m)">
                 <Plus :size="12" class="inline-block -mt-0.5" />新建出差
@@ -130,12 +150,11 @@
                 <option v-for="t in matchStore.trips" :key="t.id" :value="t.id">出差 {{ t.destination || '未设置' }} {{ t.travelStart }}~{{ t.travelEnd }}</option>
               </select>
             </div>
-            <!-- 原因行长度固定，删除按钮锚在这一行的右侧，不会被上方内容换行挤走 -->
             <p class="flex items-start gap-1.5 px-4 pb-2.5 text-xs leading-relaxed text-amber-800">
               <HelpCircle :size="13" class="mt-0.5 shrink-0" aria-hidden="true" />
               <span class="min-w-0 flex-1">未归入原因：{{ reasonText(m.invoice_id) }}</span>
               <button @click.stop="requestDeleteInvoice(m.invoice_id)"
-                      class="mt-1 w-7 h-7 shrink-0 rounded-lg flex items-center justify-center text-amber-300 hover:text-rose-500 hover:bg-rose-50 transition-all opacity-0 group-hover:opacity-100 focus:opacity-100"
+                      class="mt-1 w-7 h-7 shrink-0 rounded-md flex items-center justify-center text-amber-300 hover:text-primary-700 hover:bg-primary-50 transition-all opacity-0 group-hover:opacity-100 focus:opacity-100 max-sm:opacity-100"
                       aria-label="删除发票" title="删除发票">
                 <X :size="14" />
               </button>
@@ -152,7 +171,7 @@
         @water-bill-save="handleWaterBillSave"
       />
 
-      <!-- 删除待调整发票确认：支付记录是账单事实，只退回未匹配列表，不跟着删 -->
+      <!-- 删除未归档发票确认 -->
       <ConfirmDialog
         :visible="deleteTarget !== null"
         title="删除发票"
@@ -162,13 +181,13 @@
         @cancel="deleteTarget = null"
       />
 
-      <!-- 进入导出页的完整性提示：存在未匹配发票或发票中有未配对行程 -->
+      <!-- 完整性提示：存在未匹配发票或发票中有未配对行程 -->
       <ConfirmDialog
         :visible="showExportWarning"
-        title="导出内容可能不完整"
+        title="报销材料可能不完整"
         :message="exportWarningMessage"
-        confirm-text="仍要导出"
-        cancel-text="返回处理"
+        confirm-text="知道了"
+        cancel-text="去收集箱处理"
         @confirm="showExportWarning = false"
         @cancel="handleExportWarningBack"
       />
@@ -179,10 +198,12 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { CheckCircle2, AlertTriangle, Package, FileDown, Plus, ClipboardList, HelpCircle, X } from 'lucide-vue-next'
+import {
+  Inbox, AlertTriangle, FileDown, Plus, ClipboardList, HelpCircle, X,
+} from 'lucide-vue-next'
 import { useMatchStore } from '../stores/match'
 import { useInvoiceStore } from '../stores/invoice'
-import TripCard from '../components/TripCard.vue'
+import TripArchiveCard from '../components/TripArchiveCard.vue'
 import ExportButton from '../components/ExportButton.vue'
 import InvoiceDetailModal from '../components/InvoiceDetailModal.vue'
 import WaterBillManager from '../components/WaterBillManager.vue'
@@ -191,7 +212,7 @@ import AppButton from '../components/ui/AppButton.vue'
 import AppEmpty from '../components/ui/AppEmpty.vue'
 import { toast } from '../composables/toast'
 import { useProfile } from '../composables/profile'
-import type { Invoice, MatchResult, Trip } from '../types'
+import type { Invoice, MatchResult } from '../types'
 import { CATEGORY_LABELS } from '../types/invoice'
 import { getCategoryBadgeClass } from '../utils/category'
 import { analyzeStayDays } from '../utils/stay'
@@ -207,9 +228,7 @@ const originInput = ref('')
 const detailVisible = ref(false)
 const detailInvoice = ref<Invoice | null>(null)
 
-// ── 进入导出页的完整性检查 ──
-// 存在未匹配发票，或已匹配发票中有未配上支付的行程（部分配对）时提醒，
-// 避免导出后才发现报销材料缺项；用户可选择返回处理或仍要导出。
+// ── 进入档案架的完整性检查 ──
 const showExportWarning = ref(false)
 
 const exportIssues = computed(() => {
@@ -224,12 +243,12 @@ const exportWarningMessage = computed(() => {
   const parts: string[] = []
   if (unmatchedInvoiceCount > 0) parts.push(`还有 ${unmatchedInvoiceCount} 张发票未匹配支付记录`)
   if (partialMatchCount > 0) parts.push(`${partialMatchCount} 张发票中有 ${unmatchedItineraryCount} 条行程未配上支付`)
-  return `${parts.join('；')}。导出的报销材料可能不完整，建议先回匹配页核对处理。`
+  return `${parts.join('；')}。可以先在这里查看行程，建议回收集箱处理后再导出。`
 })
 
 onMounted(async () => {
-  // 分趟是本页的独立步骤，不在匹配时自动跑：匹配改动过结果就重算一次。
-  // 已有趟次且未被作废时不重算，保留用户在导出页的人工调整。
+  // 分趟是档案架的独立步骤，不在匹配时自动跑：匹配改动过结果就重算一次。
+  // 已有趟次且未被作废时不重算，保留用户的人工调整。
   if (matchStore.needsSegmentation()) {
     try {
       await matchStore.resegment(matchStore.matches, matchStore.segmentOrigin)
@@ -238,7 +257,7 @@ onMounted(async () => {
       toast('分趟失败: ' + e, 'error')
     }
   }
-  // 匹配页已确认过「带着未处理项也要导出」：本次进入不重复弹同一个提示
+  // 收集箱已确认过「带着未处理项继续」：本次进入不重复弹同一个提示
   if (matchStore.consumeExportAcknowledge()) return
   if (hasExportGaps(matchStore.unmatchedInvoices.length, matchStore.matches)) {
     showExportWarning.value = true
@@ -247,8 +266,7 @@ onMounted(async () => {
 
 function handleExportWarningBack() {
   showExportWarning.value = false
-  toast('可在匹配页处理未匹配项后再次进入导出', 'info')
-  void router.push('/match')
+  void router.push('/inbox')
 }
 
 function openDetail(invoice: Invoice) {
@@ -277,9 +295,7 @@ function reasonText(invoiceId: string): string {
   return matchStore.reasonFor(invoiceId)?.detail || '未记录原因（分趟结果中无此发票的说明）'
 }
 
-// ── 删除待调整发票 ──
-// 语义与匹配页一致：发票彻底删掉，它占用的支付记录还回未匹配列表（支付是账单里的事实）。
-// keepTrips：这张发票本就不在任何一趟里，删它不改变分组，作废趟次只会让用户白重排一遍。
+// ── 删除未归档发票 ──
 const deleteTarget = ref<Invoice | null>(null)
 const deleteMessage = computed(() => {
   if (!deleteTarget.value) return ''
@@ -328,14 +344,20 @@ const hasUnassignedTickets = computed(() =>
   matchStore.unassigned.some(m => isTicket(m.invoice))
 )
 
-// 住宿天数与行程对不上的趟数（摘要芯片提示，详情见对应出差卡片）
+// 待处理 = 未匹配发票 + 未匹配支付（统计卡行顶部聚合，明细仍在收集箱）
+const pendingCount = computed(() =>
+  matchStore.unmatchedInvoices.length + matchStore.unmatchedPayments.length
+)
+
+// 全部行程的发票金额合计（报销合计渐变卡）
+const totalAmount = computed(() =>
+  matchStore.trips.reduce((s, t) => s + t.matches.reduce((x, m) => x + m.invoice.amount, 0), 0)
+)
+
+// 住宿天数与行程对不上的趟数（待处理卡小字提示，详情见对应行程档案）
 const stayMismatchCount = computed(() =>
   matchStore.trips.filter(t => analyzeStayDays(t)?.status === 'mismatch').length
 )
-
-function otherTrips(trip: Trip): Trip[] {
-  return matchStore.trips.filter(t => t.id !== trip.id)
-}
 
 async function handleResegment() {
   const origin = originInput.value.trim()
@@ -365,15 +387,6 @@ async function handleResetAuto() {
 
 function handleMove(invoiceId: string, targetTripId: string | null) {
   matchStore.moveToTrip(invoiceId, targetTripId)
-}
-
-function handleTripFormUpdate(tripId: string, form: { destination: string; travelStart: string; travelEnd: string; hotelLevel: string }) {
-  const trip = matchStore.trips.find(t => t.id === tripId)
-  if (!trip) return
-  trip.destination = form.destination
-  trip.travelStart = form.travelStart
-  trip.travelEnd = form.travelEnd
-  trip.hotelLevel = form.hotelLevel
 }
 
 function handleCreateTrip(match: MatchResult) {

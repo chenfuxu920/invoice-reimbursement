@@ -14,13 +14,13 @@
       </thead>
       <tbody>
         <template v-for="p in visiblePayments" :key="p.id">
-          <tr class="border-b border-slate-100 hover:bg-primary-50/40 cursor-pointer transition-colors" @click="toggle(p.id)">
+          <tr class="border-b border-dashed border-slate-200 hover:bg-primary-50/40 cursor-pointer transition-colors" @click="toggle(p.id)">
             <td class="px-4 py-2.5 text-slate-300">
               <ChevronDown :size="14" class="transition-transform duration-200" :class="{ 'rotate-180': expandedId === p.id }" />
             </td>
             <td class="px-3 py-2.5 text-slate-600">{{ p.transaction_time || '-' }}</td>
             <td class="px-3 py-2.5 font-medium text-slate-700">{{ p.merchant_name || '-' }}</td>
-            <td class="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-800">
+            <td class="px-3 py-2.5 text-right font-semibold num text-slate-800">
               ¥{{ p.amount.toFixed(2) }}
               <span v-if="p.refund_amount > 0 || p.discount > 0" class="text-xs text-slate-400 font-normal">
                 <template v-if="p.refund_amount > 0 && p.discount > 0"><span class="text-rose-400">退¥{{ p.refund_amount.toFixed(2) }}</span> <span class="text-emerald-400">优¥{{ p.discount.toFixed(2) }}</span></template>
@@ -43,7 +43,7 @@
             </td>
           </tr>
           <tr v-if="expandedId === p.id">
-            <td :colspan="7" class="px-6 py-4 bg-gradient-to-b from-slate-50/80 to-white">
+            <td :colspan="7" class="px-6 py-4 bg-slate-50/70">
               <div class="grid grid-cols-2 md:grid-cols-3 gap-x-6 gap-y-2.5 text-xs animate-fade-in">
                 <div><span class="text-slate-400">交易单号:</span> <span class="text-slate-700 break-all">{{ p.transaction_id || '-' }}</span></div>
                 <div><span class="text-slate-400">交易时间:</span> <span class="text-slate-700">{{ p.transaction_time }}</span></div>
@@ -76,7 +76,7 @@
         </button>
         <button v-for="p in pageButtons" :key="p"
                 :class="p === currentPage
-                  ? 'px-2.5 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-primary-600 to-accent-500 text-white shadow-glow-sm'
+                  ? 'px-2.5 py-1.5 rounded-lg text-xs font-bold bg-primary-700 text-[#fdf9f3] shadow-glow-sm'
                   : 'px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-600 hover:border-primary-300 hover:text-primary-600'"
                 @click="goPage(p)">
           {{ p }}

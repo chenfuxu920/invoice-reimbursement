@@ -3,7 +3,7 @@
     <div class="fixed top-4 right-4 z-[60] space-y-2 w-96" role="status" aria-live="polite">
       <TransitionGroup name="toast">
         <div v-for="t in toasts" :key="t.id"
-             class="flex items-start gap-3 rounded-2xl border bg-white/85 p-3.5 shadow-card-lg"
+             class="flex items-start gap-3 rounded-[10px] border bg-[#fffdf7]/95 p-3.5 shadow-card-lg"
              :class="borderClass(t.type)">
           <span class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0" :class="iconWrapClass(t.type)">
             <component :is="iconFor(t.type)" :size="16" />

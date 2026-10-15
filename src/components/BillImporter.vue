@@ -2,13 +2,13 @@
   <div>
     <!-- 选择按钮 -->
     <button
-      class="w-full group border-2 border-dashed rounded-2xl py-6 px-6 text-center cursor-pointer transition-all duration-300 flex flex-col items-center gap-2"
-      :class="isDragging ? 'border-primary-500 bg-primary-50/60 shadow-glow' : 'border-slate-300 bg-white/60 hover:border-primary-400 hover:bg-primary-50/30 hover:shadow-card'"
+      class="w-full group border-2 border-dashed rounded-[10px] py-6 px-6 text-center cursor-pointer transition-all duration-300 flex flex-col items-center gap-2"
+      :class="isDragging ? 'border-primary-500 bg-primary-50/60' : 'border-slate-300 bg-[#fffdf7]/70 hover:border-primary-500 hover:bg-primary-50/30 hover:shadow-card'"
       @dragover.prevent="isDragging = true"
       @dragleave="isDragging = false"
       @click="openFilePicker"
     >
-      <span class="w-12 h-12 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white shadow-glow-sm flex items-center justify-center transition-transform duration-300 group-hover:scale-110">
+      <span class="w-12 h-12 rounded-lg bg-emerald-700 text-[#fdf9f3] flex items-center justify-center transition-transform duration-300 group-hover:scale-110">
         <FileSpreadsheet :size="22" />
       </span>
       <template v-if="!loading">

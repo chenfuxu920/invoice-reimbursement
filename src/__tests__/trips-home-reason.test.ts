@@ -10,7 +10,7 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }))
 // SSR 环境无 window：InvoiceDetailModal 的 keydown 监听需要它
 vi.stubGlobal('window', { addEventListener() {}, removeEventListener() {} })
 
-import ExportView from '../views/ExportView.vue'
+import TripsHomeView from '../views/TripsHomeView.vue'
 import { useMatchStore } from '../stores/match'
 import type { MatchResult } from '../types'
 
@@ -26,7 +26,7 @@ function match(id: string, over: Record<string, unknown> = {}): MatchResult {
   }
 }
 
-describe('ExportView 待调整区渲染', () => {
+describe('TripsHomeView 未归档区渲染', () => {
   it('每张未归趟发票都渲染出原因行', async () => {
     const pinia = createPinia()
     const store = useMatchStore(pinia)
@@ -40,15 +40,14 @@ describe('ExportView 待调整区渲染', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/', component: Stub },
-        { path: '/export', component: ExportView },
-        { path: '/match', component: Stub },
+        { path: '/', component: TripsHomeView },
+        { path: '/inbox', component: Stub },
       ],
     })
-    router.push('/export')
+    router.push('/')
     await router.isReady()
 
-    const app = createSSRApp(ExportView)
+    const app = createSSRApp(TripsHomeView)
     app.use(pinia)
     app.use(router)
     const html = await renderToString(app)
@@ -67,15 +66,14 @@ describe('ExportView 待调整区渲染', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/', component: Stub },
-        { path: '/export', component: ExportView },
-        { path: '/match', component: Stub },
+        { path: '/', component: TripsHomeView },
+        { path: '/inbox', component: Stub },
       ],
     })
-    router.push('/export')
+    router.push('/')
     await router.isReady()
 
-    const app = createSSRApp(ExportView)
+    const app = createSSRApp(TripsHomeView)
     app.use(pinia)
     app.use(router)
     const html = await renderToString(app)

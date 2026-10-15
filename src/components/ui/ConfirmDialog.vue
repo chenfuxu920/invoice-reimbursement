@@ -1,20 +1,26 @@
 <template>
   <Teleport to="body">
     <Transition name="modal">
-      <div v-if="visible" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40" @click.self="emit('cancel')">
-        <div class="bg-white/95 rounded-2xl shadow-card-lg w-full max-w-sm animate-scale-in overflow-hidden">
-          <div class="px-6 pt-5 pb-4 flex items-start gap-3">
-            <span class="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+      <div v-if="visible" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-900/40" @click.self="emit('cancel')">
+        <!-- 窄屏（<640px）落为 bottom sheet，桌面居中弹窗 -->
+        <div class="bg-[#fffdf7] w-full sm:max-w-sm overflow-hidden shadow-card-lg
+                    rounded-t-2xl sm:rounded-[10px] border border-slate-200 animate-sheet-up sm:animate-scale-in">
+          <!-- 移动端顶部抓手 -->
+          <div class="sm:hidden flex justify-center pt-2.5">
+            <span class="w-10 h-1 rounded-full bg-slate-300" />
+          </div>
+          <div class="px-6 pt-4 sm:pt-5 pb-4 flex items-start gap-3">
+            <span class="w-10 h-10 rounded-lg bg-primary-50 border border-primary-200/70 text-primary-700 flex items-center justify-center shrink-0">
               <AlertTriangle :size="20" />
             </span>
             <div class="min-w-0">
-              <h2 class="text-base font-bold text-slate-800">{{ title }}</h2>
+              <h2 class="font-display text-base font-bold text-slate-800">{{ title }}</h2>
               <p class="text-sm text-slate-500 mt-1.5 whitespace-pre-line leading-relaxed">{{ message }}</p>
             </div>
           </div>
-          <div class="flex justify-end gap-2.5 px-6 py-4 bg-slate-50/80 border-t border-slate-100">
+          <div class="flex justify-end gap-2.5 px-6 py-4 bg-slate-50/80 border-t border-dashed border-slate-200">
             <AppButton @click="emit('cancel')">{{ cancelText }}</AppButton>
-            <AppButton variant="danger" @click="emit('confirm')">{{ confirmText }}</AppButton>
+            <AppButton variant="primary" @click="emit('confirm')">{{ confirmText }}</AppButton>
           </div>
         </div>
       </div>
@@ -51,8 +57,3 @@ watch(() => props.visible, (v) => {
 
 onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 </script>
-
-<style scoped>
-.modal-enter-active, .modal-leave-active { transition: opacity 0.25s ease; }
-.modal-enter-from, .modal-leave-to { opacity: 0; }
-</style>

@@ -1,11 +1,11 @@
 <template>
-  <div class="rounded-2xl border border-slate-200/70 bg-gradient-to-b from-white to-slate-50/60 shadow-card p-5 space-y-4">
+  <div class="rounded-[10px] border border-slate-200 bg-slate-50/50 p-5 space-y-4">
     <h3 class="font-display text-base font-bold text-slate-800 flex items-center gap-2">
-      <ClipboardList :size="16" class="text-primary-600" />
+      <ClipboardList :size="16" class="text-primary-700" />
       报销信息
     </h3>
 
-    <div class="grid grid-cols-2 gap-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div>
         <label class="block text-sm font-medium text-slate-600 mb-1.5">到达城市</label>
         <input v-model="form.destination" class="input" placeholder="请输入到达城市" />
