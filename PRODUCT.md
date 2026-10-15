@@ -28,9 +28,9 @@ web（Tauri 2 桌面壳内的 WebView，Windows 优先）
 ## Capabilities and Constraints
 
 - 功能：发票 OCR（PaddleOCR）、PDF 文字提取（pdfplumber fork）、发票/账单自动匹配、按城市与日期分趟、每趟报销表单编辑、批量导出、待调整票据人工归趟、调试工具。
-- 技术栈：Vue 3 + Vite + Tailwind CSS 4 + Pinia + Tauri 2（Rust）。当前无组件库，组件全部用 Tailwind 手写。
-- 约束（用户确认）：保持中文界面；兼容窄窗口。
-- 未定决策：重设计是否引入组件库；功能流程允许小幅优化，但核心能力与数据模型不变。
+- 技术栈：Vue 3 + Vite + Tailwind CSS 4 + Pinia + Tauri 2（Rust）。无组件库，组件全部用 Tailwind 手写（v2 重设计继续沿用，系统化为 token + 组件层）。
+- 约束（用户确认）：保持中文界面；响应式设计，360px 起可用。
+- 已确认决策（2026-10-09 信息架构与视觉，详见 docs/redesign-v2-blueprint.md）：v2 重设计采用「行程档案为中心」信息架构 +「纸面档案·编辑风」视觉（米白纸底/衬线标题/等宽数字/印章红）；移动端响应式先行，完整移动功能后置；纯视图层重构，数据模型与 store 接口不变。2026-10-10 曾短暂试行藏青主色，当天评估后回退印章红。
 
 ## Brand Commitments
 

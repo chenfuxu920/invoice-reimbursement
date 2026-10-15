@@ -138,7 +138,11 @@ fn build_transport_rows(form: &ReimbursementForm) -> String {
     // 住宿费 4级别 + 小计 = 5行
     // 取较大值作为总行数
     let transport_row_count = 5; // 4 detail + 1 subtotal
+    // 住宿费行的级别名：用于匹配 form.hotel_levels 的数据，不可改
     let hotel_levels = ["战区级以上", "军级", "师级", "其他人员"];
+    // 住宿费「类别」列显示文字：界面已移除级别选择（固定「其他人员」），
+    // 故上三行类别单元格留空，仅「其他人员」行保留文字
+    let hotel_level_labels = ["", "", "", "其他人员"];
     let hotel_row_count = hotel_levels.len() + 1; // 4 levels + 1 subtotal = 5
                                                   // total_rows must be at least transport_row_count+1 (for 市内交通费 overflow) and hotel_row_count
     let total_rows = (transport_row_count + 1).max(hotel_row_count); // max(6, 5) = 6
@@ -194,18 +198,19 @@ fn build_transport_rows(form: &ReimbursementForm) -> String {
         }
 
         if row_idx < 4 {
-            // 住宿费明细行
+            // 住宿费明细行（类别单元格只显示 hotel_level_labels[row_idx]，前三级留空）
             let level_name = hotel_levels[row_idx];
+            let level_label = hotel_level_labels[row_idx];
             let detail = form.hotel_levels.iter().find(|h| h.level == level_name);
             if let Some(d) = detail {
                 html.push_str(&format!(
                     r##"<td class="lbl">{}</td><td class="amt">{}</td><td class="amt">{}</td><td class="amt">{:.2}</td><td class="amt">{:.2}</td><td class="amt">{:.2}</td>"##,
-                    level_name, d.persons, d.days, d.daily_rate, d.actual_amount, d.amount
+                    level_label, d.persons, d.days, d.daily_rate, d.actual_amount, d.amount
                 ));
             } else {
                 html.push_str(&format!(
                     r##"<td class="lbl">{}</td><td></td><td></td><td></td><td></td><td></td>"##,
-                    level_name
+                    level_label
                 ));
             }
         } else if row_idx == 4 {

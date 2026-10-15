@@ -4,7 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 
 const host = process.env.TAURI_DEV_HOST;
 
-export default defineConfig(async () => ({
+export default defineConfig({
   plugins: [vue(), tailwindcss()],
   clearScreen: false,
   server: {
@@ -25,4 +25,4 @@ export default defineConfig(async () => ({
   test: {
     // vitest configuration
   },
-}));
+});

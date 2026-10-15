@@ -29,7 +29,7 @@
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
       <!-- 发票侧 -->
-      <div class="rounded-xl bg-gradient-to-br from-slate-50 to-primary-50/60 border border-slate-200/70 p-3.5 cursor-pointer hover:border-primary-300 hover:shadow-card transition-all"
+      <div class="rounded-lg bg-primary-50/40 border border-slate-200 p-3.5 cursor-pointer hover:border-primary-400 hover:shadow-card transition-all"
            @click="$emit('view-invoice', match.invoice)">
         <div class="flex items-center justify-between gap-2 mb-2">
           <p class="text-xs text-slate-500 flex items-center gap-1">
@@ -42,9 +42,9 @@
             <option v-for="(label, key) in CATEGORY_LABELS" :key="key" :value="key">{{ label }}</option>
           </select>
         </div>
-        <p class="font-display text-lg font-bold text-slate-800 truncate">{{ match.invoice.invoice_number || '无编号' }}</p>
+        <p class="num text-base font-bold text-slate-800 truncate">{{ match.invoice.invoice_number || '无编号' }}</p>
         <p class="text-xs text-slate-400 truncate mt-0.5">{{ match.invoice.seller_name || '未知销售方' }}</p>
-        <p class="font-display text-xl font-extrabold text-slate-900 tabular-nums mt-1">¥{{ match.invoice.amount.toFixed(2) }}</p>
+        <p class="num text-xl font-bold text-slate-900 mt-1">¥{{ match.invoice.amount.toFixed(2) }}</p>
         <!-- 行程明细：与右侧支付条目按 #N 对应，行高/字号对齐 -->
         <div v-if="hasItineraries" class="mt-2 pt-2 border-t border-slate-200/60">
           <div v-for="row in itineraryRows" :key="row.idx" class="flex items-center gap-1.5 py-1.5">

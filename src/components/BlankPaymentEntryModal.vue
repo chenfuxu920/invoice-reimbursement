@@ -1,12 +1,12 @@
 <template>
   <!-- 嵌套在匹配弹窗内时：遮罩更深一档，面板改为不透明——否则下层弹窗的文字会透过表单，
        两层字叠在一起既难读也显得没做完 -->
-  <div v-if="visible" class="fixed inset-0 flex items-center justify-center"
+  <div v-if="visible" class="fixed inset-0 flex items-end sm:items-center justify-center sm:p-4"
        :class="[nested ? 'bg-slate-900/55 z-[60]' : 'bg-slate-900/40 z-50']"
        @click.self="$emit('close')">
-    <div class="rounded-2xl shadow-card-lg animate-scale-in w-[480px] max-h-[85vh] flex flex-col"
-         :class="nested ? 'bg-white' : 'bg-white/95'">
-      <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0">
+    <div class="bg-[#fffdf7] rounded-t-2xl sm:rounded-[10px] border border-slate-200 shadow-card-lg animate-sheet-up sm:animate-scale-in w-full sm:w-[480px] max-h-[88vh] flex flex-col">
+      <div class="sm:hidden flex justify-center pt-2.5 shrink-0"><span class="w-10 h-1 rounded-full bg-slate-300" /></div>
+      <div class="flex items-center justify-between px-5 py-4 border-b border-dashed border-slate-200 shrink-0">
         <h2 class="text-base font-semibold text-slate-800">{{ title }}</h2>
         <button class="text-slate-400 hover:text-slate-600" aria-label="关闭" @click="$emit('close')">
           <AppIcon name="x" :size="16" />

@@ -1,28 +1,28 @@
 <template>
   <div>
     <div
-      class="relative overflow-hidden rounded-2xl border-2 border-dashed transition-all duration-300 cursor-pointer group"
+      class="relative overflow-hidden rounded-[10px] border-2 border-dashed transition-all duration-300 cursor-pointer group"
       :class="zoneClass"
       @dragover.prevent="isDragging = true"
       @dragleave="isDragging = false"
       @click="openFilePicker"
     >
-      <!-- 拖入高亮光晕 -->
+      <!-- 拖入高亮 -->
       <div v-if="isDragging" class="absolute inset-0 pointer-events-none">
-        <div class="absolute inset-0 bg-gradient-to-br from-primary-500/15 to-accent-500/15 animate-fade-in" />
-        <div class="absolute inset-0 rounded-2xl ring-2 ring-primary-500/60 ring-offset-2 ring-offset-white" />
+        <div class="absolute inset-0 bg-primary-50/70 animate-fade-in" />
+        <div class="absolute inset-0 rounded-[10px] ring-2 ring-primary-600/50 ring-offset-2 ring-offset-white" />
       </div>
 
       <div class="py-12 px-8 flex flex-col items-center text-center">
         <div v-if="loading" class="flex flex-col items-center gap-3">
-          <span class="w-14 h-14 rounded-2xl bg-primary-50 text-primary-600 flex items-center justify-center animate-pulse-soft">
+          <span class="w-14 h-14 rounded-lg bg-primary-50 text-primary-700 flex items-center justify-center animate-pulse-soft">
             <Loader2 :size="26" class="animate-spin" />
           </span>
           <p class="text-sm font-medium text-primary-700">正在识别...</p>
         </div>
         <template v-else>
-          <span class="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary-500 to-accent-500 text-white shadow-glow flex items-center justify-center mb-4 transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-3"
-                :class="isDragging ? 'scale-110 -rotate-3' : ''">
+          <span class="w-16 h-16 rounded-lg bg-primary-700 text-[#fdf9f3] shadow-glow-sm flex items-center justify-center mb-4 -rotate-3 transition-transform duration-300 group-hover:scale-110"
+                :class="isDragging ? 'scale-110' : ''">
             <UploadCloud :size="30" />
           </span>
           <p class="font-display text-lg font-bold text-slate-800">

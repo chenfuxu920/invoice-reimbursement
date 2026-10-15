@@ -1,33 +1,35 @@
 <template>
   <div class="h-screen flex overflow-hidden">
-    <!-- 侧栏（玻璃拟态） -->
-    <aside class="glass flex flex-col border-r border-slate-200/60 shrink-0 transition-all duration-300 z-20"
-           :class="collapsed ? 'w-[68px]' : 'w-52'">
-      <div class="flex items-center gap-2.5 h-16 px-4 shrink-0">
-        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-primary-600 via-accent-500 to-flare-500 shadow-glow-sm flex items-center justify-center text-white shrink-0 rotate-3">
+    <!-- ── 侧栏（≥640px）：桌面全宽 / 中屏图标栏 ─────────── -->
+    <aside class="hidden sm:flex flex-col border-r border-slate-200 bg-[#fbf8f1] shrink-0 transition-all duration-300 z-20"
+           :class="collapsed ? 'w-16' : 'w-52'">
+      <div class="flex items-center gap-2.5 h-16 px-4 shrink-0 border-b border-slate-200/70">
+        <!-- 印章式 logo：朱砂方印 + 票据 -->
+        <div class="w-9 h-9 rounded-[6px] bg-primary-700 shadow-glow-sm flex items-center justify-center text-[#fdf9f3] shrink-0 -rotate-3">
           <Receipt :size="18" />
         </div>
         <div v-if="!collapsed" class="min-w-0">
           <p class="font-display text-sm font-bold text-slate-800 leading-tight truncate">发票报销助手</p>
-          <p class="text-[11px] text-slate-400 leading-tight">v{{ version }}</p>
+          <p class="text-[11px] text-slate-400 leading-tight num">v{{ version }}</p>
         </div>
       </div>
 
       <nav class="flex-1 py-3 space-y-1 px-3">
         <router-link v-for="item in navItems" :key="item.to" :to="item.to" :title="item.label"
-                     class="group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200"
+                     class="group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200"
                      :class="navLinkClass(item.to)">
-          <component :is="item.icon" :size="18" class="shrink-0 transition-transform duration-200 group-hover:scale-110" />
+          <component :is="item.icon" :size="18" class="shrink-0" />
           <span v-if="!collapsed" class="truncate">{{ item.label }}</span>
-          <span v-if="!collapsed && item.badge" class="ml-auto min-w-5 h-5 px-1.5 rounded-full text-[11px] font-semibold flex items-center justify-center"
-                :class="item.badge > 0 ? 'bg-primary-600 text-white' : 'bg-slate-200 text-slate-400'">
+          <span v-if="!collapsed && item.badge" class="ml-auto min-w-5 h-5 px-1.5 rounded-full text-[11px] font-semibold flex items-center justify-center num bg-primary-700 text-white">
             {{ item.badge > 99 ? '99+' : item.badge }}
           </span>
+          <!-- 图标栏模式下用红点提示待处理 -->
+          <span v-else-if="collapsed && item.badge" class="absolute ml-5 -mt-3 w-2 h-2 rounded-full bg-primary-600" />
         </router-link>
       </nav>
 
-      <!-- 设置与调试入口（左下角小入口） -->
-      <div class="p-3 border-t border-slate-200/60 space-y-1">
+      <!-- 设置与调试入口 -->
+      <div class="p-3 border-t border-slate-200/70 space-y-1">
         <router-link to="/settings" title="报销标准"
                      class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs text-slate-400 hover:text-slate-600 hover:bg-slate-100/80 transition-colors">
           <Settings :size="13" class="shrink-0" />
@@ -41,63 +43,76 @@
       </div>
     </aside>
 
-    <!-- 主区 -->
+    <!-- ── 主区 ──────────────────────────────────────────── -->
     <div class="flex-1 flex flex-col min-w-0">
       <!-- 头部 -->
-      <header class="glass flex items-center justify-between h-16 px-5 border-b border-slate-200/60 shrink-0 z-10">
+      <header class="flex items-center justify-between h-14 sm:h-16 px-4 sm:px-5 border-b border-slate-200 bg-[#fbf8f1] shrink-0 z-10">
         <div class="flex items-center gap-3 min-w-0">
-          <button @click="toggleCollapse" class="w-9 h-9 rounded-xl text-slate-400 hover:text-primary-600 hover:bg-white transition-all flex items-center justify-center"
+          <button @click="toggleCollapse" class="hidden sm:flex w-9 h-9 rounded-lg text-slate-400 hover:text-primary-700 hover:bg-white transition-all items-center justify-center"
                   :aria-label="collapsed ? '展开侧栏' : '收起侧栏'" :title="collapsed ? '展开侧栏' : '收起侧栏'">
             <PanelLeftClose v-if="!collapsed" :size="17" />
             <PanelLeftOpen v-else :size="17" />
           </button>
+          <!-- 移动端显示小印章 logo -->
+          <div class="sm:hidden w-7 h-7 rounded-[5px] bg-primary-700 flex items-center justify-center text-[#fdf9f3] -rotate-3 shrink-0">
+            <Receipt :size="14" />
+          </div>
           <h1 class="font-display text-lg font-bold text-slate-800 truncate">{{ pageTitle }}</h1>
         </div>
         <div class="flex items-center gap-2.5 shrink-0">
-          <!-- OCR 状态小芯片 -->
-          <span class="chip border shadow-card" :class="ocrOnline ? 'bg-emerald-50 text-emerald-700 border-emerald-200/70' : 'bg-rose-50 text-rose-700 border-rose-200/70'">
-            <span class="w-1.5 h-1.5 rounded-full" :class="ocrOnline ? 'bg-emerald-500 animate-pulse-soft' : 'bg-rose-500'" />
+          <!-- OCR 状态小芯片（移动端收起，进设置页可见） -->
+          <span class="hidden sm:inline-flex chip border shadow-card" :class="ocrOnline ? 'bg-emerald-50 text-emerald-800 border-emerald-200/70' : 'bg-primary-50 text-primary-700 border-primary-200/70'">
+            <span class="w-1.5 h-1.5 rounded-full" :class="ocrOnline ? 'bg-emerald-500 animate-pulse-soft' : 'bg-primary-500'" />
             OCR {{ ocrOnline ? '在线' : '离线' }}
           </span>
-          <!-- 检查更新 -->
           <button @click="onCheckClick" title="检查更新" :aria-label="'检查更新'"
-                  class="relative w-9 h-9 rounded-xl text-slate-400 hover:text-primary-600 hover:bg-white transition-all flex items-center justify-center">
+                  class="relative w-9 h-9 rounded-lg text-slate-400 hover:text-primary-700 hover:bg-white transition-all flex items-center justify-center">
             <RefreshCw v-if="checking" :size="17" class="animate-spin" />
             <Download v-else :size="17" />
-            <span v-if="hasUpdate" class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />
+            <span v-if="hasUpdate" class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-primary-600 ring-2 ring-white" />
           </button>
-          <!-- GitHub 仓库 -->
           <a href="https://github.com/chenfuxu920/invoice-reimbursement" title="GitHub 仓库"
-             class="w-9 h-9 rounded-xl text-slate-400 hover:text-primary-600 hover:bg-white transition-all flex items-center justify-center"
+             class="hidden sm:flex w-9 h-9 rounded-lg text-slate-400 hover:text-primary-700 hover:bg-white transition-all items-center justify-center"
              @click.prevent="openUrl('https://github.com/chenfuxu920/invoice-reimbursement')">
             <Github :size="17" />
           </a>
         </div>
       </header>
 
-      <!-- 流程轨道（设置/调试页不显示） -->
-      <div v-if="!['/settings', '/debug'].includes(route.path)" class="px-5 pt-3 shrink-0">
-        <AppStepper />
-      </div>
-
-      <!-- 主内容 -->
-      <main class="flex-1 overflow-auto">
+      <!-- 主内容（移动端为底部 tab 留出空间） -->
+      <main class="flex-1 overflow-auto pb-20 sm:pb-0">
         <router-view v-slot="{ Component }">
           <Transition name="route-fade" mode="out-in">
             <component :is="Component" />
           </Transition>
         </router-view>
       </main>
+
+      <!-- ── 移动端底部 tab bar（<640px） ─────────────────── -->
+      <nav class="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-[#fbf8f1]/97 border-t border-slate-200 backdrop-blur-sm"
+           style="padding-bottom: env(safe-area-inset-bottom)">
+        <div class="grid grid-cols-4 h-14">
+          <router-link v-for="tab in mobileTabs" :key="tab.to" :to="tab.to"
+                       class="relative flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors"
+                       :class="isActive(tab.to) ? 'text-primary-700 font-semibold' : 'text-slate-500'">
+            <component :is="tab.icon" :size="20" />
+            <span>{{ tab.label }}</span>
+            <span v-if="tab.badge" class="absolute top-1.5 right-1/2 translate-x-4 min-w-4 h-4 px-1 rounded-full bg-primary-700 text-white text-[10px] font-semibold flex items-center justify-center num">
+              {{ tab.badge > 99 ? '99+' : tab.badge }}
+            </span>
+          </router-link>
+        </div>
+      </nav>
     </div>
 
     <!-- 更新对话框 -->
     <Teleport to="body">
       <Transition name="modal">
-        <div v-if="dialogOpen" class="fixed inset-0 z-[70] flex items-center justify-center p-6">
-          <div class="absolute inset-0 bg-slate-900/25 backdrop-blur-[2px]" @click="closeDialog" />
-          <div class="relative w-full max-w-md glass rounded-2xl border-slate-200/60 shadow-card-lg p-5 animate-scale-in">
+        <div v-if="dialogOpen" class="fixed inset-0 z-[70] flex items-end sm:items-center justify-center sm:p-6">
+          <div class="absolute inset-0 bg-slate-900/30" @click="closeDialog" />
+          <div class="relative w-full sm:max-w-md bg-[#fffdf7] rounded-t-2xl sm:rounded-[10px] border border-slate-200 shadow-card-lg p-5 animate-sheet-up sm:animate-scale-in">
             <div class="flex items-start gap-3.5">
-              <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-primary-600 via-accent-500 to-flare-500 shadow-glow-sm flex items-center justify-center text-white shrink-0 rotate-3">
+              <div class="w-11 h-11 rounded-lg bg-primary-700 shadow-glow-sm flex items-center justify-center text-[#fdf9f3] shrink-0 -rotate-3">
                 <Download :size="20" />
               </div>
               <div class="min-w-0 flex-1 pt-0.5">
@@ -110,46 +125,41 @@
               </button>
             </div>
 
-            <!-- 更新说明 -->
-            <div v-if="update?.body" class="mt-3.5 max-h-36 overflow-y-auto rounded-xl bg-slate-50/80 border border-slate-200/60 px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-600 whitespace-pre-wrap">
+            <div v-if="update?.body" class="mt-3.5 max-h-36 overflow-y-auto rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-600 whitespace-pre-wrap">
               {{ update.body }}
             </div>
 
-            <!-- 下载进度 -->
             <div v-if="downloading && !downloadReady" class="mt-4">
               <div class="flex items-center justify-between text-xs text-slate-500 mb-1.5">
                 <span>正在下载更新…</span>
-                <span class="font-semibold text-primary-600">{{ progressPercent }}%</span>
+                <span class="font-semibold text-primary-700 num">{{ progressPercent }}%</span>
               </div>
-              <div class="h-1.5 rounded-full bg-slate-200/80 overflow-hidden">
-                <div class="h-full rounded-full bg-gradient-to-r from-primary-600 to-accent-500 transition-all duration-200"
+              <div class="h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                <div class="h-full rounded-full bg-primary-600 transition-all duration-200"
                      :style="{ width: progressPercent + '%' }" />
               </div>
             </div>
 
-            <!-- 下载完成（Windows 安装器随即运行并退出） -->
             <div v-else-if="downloadReady" class="mt-4 flex items-center gap-2 text-sm text-emerald-700">
               <Loader2 :size="15" class="animate-spin" />
               下载完成，即将安装重启…
             </div>
 
-            <!-- 下载失败 -->
-            <div v-else-if="downloadError" class="mt-4 rounded-xl bg-rose-50 border border-rose-200/70 px-3.5 py-2.5 text-[13px] text-rose-600 leading-relaxed break-words">
+            <div v-else-if="downloadError" class="mt-4 rounded-lg bg-primary-50 border border-primary-200/70 px-3.5 py-2.5 text-[13px] text-primary-700 leading-relaxed break-words">
               下载失败：{{ downloadError }}
             </div>
 
-            <!-- 操作按钮 -->
             <div class="mt-4 flex items-center justify-end gap-2.5">
               <template v-if="downloadError">
-                <button class="btn-primary-glow px-5 py-2 text-sm" @click="startDownload">重试</button>
-                <button class="px-3 py-2 text-sm text-slate-500 hover:text-slate-700 rounded-xl transition-colors" @click="closeDialog">稍后再说</button>
+                <button class="btn-seal px-5 py-2 text-sm" @click="startDownload">重试</button>
+                <button class="px-3 py-2 text-sm text-slate-500 hover:text-slate-700 rounded-lg transition-colors" @click="closeDialog">稍后再说</button>
               </template>
               <template v-else-if="downloadReady">
-                <button class="btn-primary-glow px-5 py-2 text-sm" @click="relaunchNow">{{ isPortable ? '立即安装' : '立即重启' }}</button>
+                <button class="btn-seal px-5 py-2 text-sm" @click="relaunchNow">{{ isPortable ? '立即安装' : '立即重启' }}</button>
               </template>
               <template v-else>
-                <button class="btn-primary-glow px-5 py-2 text-sm" :disabled="downloading" @click="startDownload">立即更新</button>
-                <button class="px-3 py-2 text-sm text-slate-500 hover:text-slate-700 rounded-xl transition-colors disabled:opacity-40"
+                <button class="btn-seal px-5 py-2 text-sm" :disabled="downloading" @click="startDownload">立即更新</button>
+                <button class="px-3 py-2 text-sm text-slate-500 hover:text-slate-700 rounded-lg transition-colors disabled:opacity-40"
                         :disabled="downloading" @click="closeDialog">稍后再说</button>
               </template>
             </div>
@@ -167,9 +177,8 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useEventListener } from '@vueuse/core'
 import {
-  PanelLeftClose, PanelLeftOpen, Home, Upload, Link2, Download, Bug, Settings, Receipt, Github, RefreshCw, X, Loader2,
+  PanelLeftClose, PanelLeftOpen, Archive, Inbox, Download, Bug, Settings, Receipt, Github, RefreshCw, X, Loader2,
 } from 'lucide-vue-next'
-import AppStepper from './components/ui/AppStepper.vue'
 import AppToast from './components/ui/AppToast.vue'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { invoke } from '@tauri-apps/api/core'
@@ -268,7 +277,6 @@ async function manualCheck() {
 function onCheckClick() {
   if (downloading.value) return
   if (hasUpdate.value) {
-    // 静默检查已发现更新，直接打开对话框
     dialogOpen.value = true
     return
   }
@@ -373,28 +381,41 @@ async function relaunchNow() {
   }
 }
 
+// ── 导航 ────────────────────────────────────────────────
 const collapsed = ref(false)
 let manualCollapse: boolean | null = null
 
 const pageTitle = computed(() => {
+  if (route.path.startsWith('/trip/')) return '行程详情'
   const map: Record<string, string> = {
-    '/': '智能控制台', '/import': '收集票据', '/match': '核对匹配', '/export': '打包导出', '/debug': '调试工具', '/settings': '报销标准设置',
+    '/': '行程档案', '/inbox': '收集箱', '/debug': '调试工具', '/settings': '报销标准设置',
   }
   return map[route.path] || '发票报销助手'
 })
 
+// 收集箱待处理 = 解析失败 + 未匹配发票
+const inboxPending = computed(() => invoiceStore.parseErrors.length + matchStore.unmatchedInvoices.length)
+
 const navItems = computed(() => [
-  { to: '/', label: '控制台', icon: Home, badge: 0 },
-  { to: '/import', label: '收集票据', icon: Upload, badge: invoiceStore.parseErrors.length },
-  { to: '/match', label: '核对匹配', icon: Link2, badge: matchStore.unmatchedInvoices.length },
-  { to: '/export', label: '打包导出', icon: Download, badge: matchStore.trips.length },
+  { to: '/', label: '行程档案', icon: Archive, badge: 0 },
+  { to: '/inbox', label: '收集箱', icon: Inbox, badge: inboxPending.value },
 ])
 
+const mobileTabs = computed(() => [
+  { to: '/', label: '行程', icon: Archive, badge: 0 },
+  { to: '/inbox', label: '收集箱', icon: Inbox, badge: inboxPending.value },
+  { to: '/settings', label: '设置', icon: Settings, badge: 0 },
+  { to: '/debug', label: '调试', icon: Bug, badge: 0 },
+])
+
+function isActive(to: string) {
+  return route.path === to || (to !== '/' && route.path.startsWith(to))
+}
+
 function navLinkClass(to: string) {
-  const active = route.path === to || (to !== '/' && route.path.startsWith(to))
-  return active
-    ? 'bg-gradient-to-r from-primary-600 to-accent-500 text-white shadow-glow-sm'
-    : 'text-slate-600 hover:bg-white/80 hover:text-primary-700 hover:shadow-card'
+  return isActive(to)
+    ? 'bg-primary-700 text-[#fdf9f3] shadow-glow-sm'
+    : 'text-slate-600 hover:bg-white hover:text-primary-700'
 }
 
 function handleResize() {
@@ -414,8 +435,3 @@ onMounted(() => {
   silentCheck()
 })
 </script>
-
-<style scoped>
-.modal-enter-active, .modal-leave-active { transition: opacity 0.25s ease; }
-.modal-enter-from, .modal-leave-to { opacity: 0; }
-</style>

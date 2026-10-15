@@ -1,150 +1,181 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
-  --font-display: "Plus Jakarta Sans", "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  /* ── 字体：衬线标题 + 无衬线正文 + 等宽数字 ─────────────── */
+  --font-sans: "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "STZhongsong", "STSong", "SimSun", serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", "Consolas", "Courier New", monospace;
 
-  /* 品牌色：indigo（保留）+ 紫罗兰/品红点缀 */
-  --color-primary-50: #eef2ff;
-  --color-primary-100: #e0e7ff;
-  --color-primary-200: #c7d2fe;
-  --color-primary-300: #a5b4fc;
-  --color-primary-400: #818cf8;
-  --color-primary-500: #6366f1;
-  --color-primary-600: #4f46e5;
-  --color-primary-700: #4338ca;
-  --color-primary-800: #3730a3;
-  --color-primary-900: #312e81;
-  --color-accent-400: #a78bfa;
-  --color-accent-500: #8b5cf6;
-  --color-accent-600: #7c3aed;
-  --color-flare-400: #f472b6;
-  --color-flare-500: #ec4899;
+  /* ── 墨色（暖灰，覆盖默认 slate，全局面貌转暖） ─────────── */
+  --color-slate-50: #f8f7f3;
+  --color-slate-100: #f0eee6;
+  --color-slate-200: #e3dfd2;
+  --color-slate-300: #ccc5b3;
+  --color-slate-400: #a89f8a;
+  --color-slate-500: #8d8470;
+  --color-slate-600: #6f6757;
+  --color-slate-700: #56503f;
+  --color-slate-800: #403b30;
+  --color-slate-900: #2e2a23;
+  --color-slate-950: #1c1915;
 
-  /* 层级阴影 */
-  --shadow-card: 0 1px 2px 0 rgb(15 23 42 / 0.04), 0 4px 12px -2px rgb(15 23 42 / 0.06);
-  --shadow-card-lg: 0 8px 24px -6px rgb(15 23 42 / 0.12), 0 4px 8px -4px rgb(15 23 42 / 0.06);
-  --shadow-glow: 0 8px 28px -6px rgb(79 70 229 / 0.45);
-  --shadow-glow-sm: 0 4px 14px -4px rgb(79 70 229 / 0.35);
-  --shadow-caution: 0 6px 18px -6px rgb(180 83 9 / 0.45);
-  --shadow-float: 0 20px 40px -12px rgb(79 70 229 / 0.25);
+  /* ── 印章红（朱砂，唯一强调色，替代原 indigo primary） ──── */
+  --color-primary-50: #faf1ee;
+  --color-primary-100: #f4e1da;
+  --color-primary-200: #e9c3b7;
+  --color-primary-300: #db9c8a;
+  --color-primary-400: #ca6f56;
+  --color-primary-500: #bb5038;
+  --color-primary-600: #a53f2b;
+  --color-primary-700: #8a3424;
+  --color-primary-800: #712d20;
+  --color-primary-900: #5d281d;
+  --color-primary-950: #33130e;
 
-  /* 动画 */
-  --animate-fade-in: fade-in 0.5s ease-out both;
-  --animate-fade-in-up: fade-in-up 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
-  --animate-scale-in: scale-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
-  --animate-float: float 7s ease-in-out infinite;
-  --animate-float-slow: float 11s ease-in-out infinite;
-  --animate-shimmer: shimmer 2.2s linear infinite;
-  --animate-scan: scan 1.6s ease-in-out infinite;
+  /* ── 墨褐/赭金（历史渐变端点兼容，逐步退场） ────────────── */
+  --color-accent-400: #8a7458;
+  --color-accent-500: #6f5b44;
+  --color-accent-600: #5a4936;
+  --color-flare-400: #c9a227;
+  --color-flare-500: #b08d1f;
+
+  /* ── 纸面层次阴影（无发光） ────────────────────────────── */
+  --shadow-card: 0 1px 0 rgb(46 42 35 / 0.03), 0 2px 8px -2px rgb(46 42 35 / 0.08);
+  --shadow-card-lg: 0 8px 24px -8px rgb(46 42 35 / 0.16), 0 2px 6px -2px rgb(46 42 35 / 0.06);
+  --shadow-glow: 0 8px 24px -8px rgb(165 63 43 / 0.35);
+  --shadow-glow-sm: 0 3px 10px -4px rgb(165 63 43 / 0.3);
+  --shadow-caution: 0 6px 18px -6px rgb(180 83 9 / 0.4);
+  --shadow-float: 0 16px 36px -14px rgb(46 42 35 / 0.28);
+
+  /* ── 动效（克制：仅 transform/opacity，指数缓出） ───────── */
+  --animate-fade-in: fade-in 0.4s ease-out both;
+  --animate-fade-in-up: fade-in-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-scale-in: scale-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-stamp-in: stamp-in 0.32s cubic-bezier(0.34, 1.3, 0.5, 1) both;
   --animate-pulse-soft: pulse-soft 2.4s ease-in-out infinite;
-  --animate-spin-slow: spin 2.4s linear infinite;
-  --animate-drift: drift 16s ease-in-out infinite alternate;
+  --animate-sheet-up: sheet-up 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
 
   @keyframes fade-in {
     from { opacity: 0; }
     to { opacity: 1; }
   }
   @keyframes fade-in-up {
-    from { opacity: 0; transform: translateY(16px); }
+    from { opacity: 0; transform: translateY(12px); }
     to { opacity: 1; transform: translateY(0); }
   }
   @keyframes scale-in {
-    from { opacity: 0; transform: scale(0.94); }
+    from { opacity: 0; transform: scale(0.96); }
     to { opacity: 1; transform: scale(1); }
   }
-  @keyframes float {
-    0%, 100% { transform: translateY(0) translateX(0); }
-    50% { transform: translateY(-14px) translateX(6px); }
-  }
-  @keyframes shimmer {
-    from { background-position: -200% 0; }
-    to { background-position: 200% 0; }
-  }
-  @keyframes scan {
-    0%, 100% { transform: translateY(-100%); opacity: 0; }
-    35%, 65% { opacity: 1; }
-    100% { transform: translateY(280%); }
+  /* 盖章：从稍大压下 + 旋转归位，是产品的完成反馈记忆点 */
+  @keyframes stamp-in {
+    from { opacity: 0; transform: scale(1.35) rotate(-14deg); }
+    to { opacity: 1; transform: scale(1) rotate(-8deg); }
   }
   @keyframes pulse-soft {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.55; }
   }
-  @keyframes drift {
-    from { transform: translate(0, 0) scale(1); }
-    to { transform: translate(40px, -30px) scale(1.12); }
+  @keyframes sheet-up {
+    from { transform: translateY(100%); }
+    to { transform: translateY(0); }
   }
 }
 
-/* ── 全局基调：白/浅灰层次 + 柔和光晕 ─────────────────────── */
+/* ── 全局基调：米白纸面 ─────────────────────────────────── */
 html, body, #app {
   height: 100%;
 }
 
 body {
-  @apply bg-slate-50 text-slate-800 antialiased;
+  @apply text-slate-800 antialiased;
+  background-color: #f5f1e8;
+  /* 极淡的纸质纹理：两层几乎不可察觉的暖色晕染 + 纵向渐变 */
   background-image:
-    radial-gradient(1100px 480px at 88% -8%, rgb(99 102 241 / 0.08), transparent 60%),
-    radial-gradient(900px 420px at -6% 110%, rgb(139 92 246 / 0.07), transparent 55%),
-    linear-gradient(to bottom, #f8fafc, #f1f5f9);
-  /* ponytail: 不用 background-attachment:fixed——它在 Chromium 强制主线程滚动 + 每帧重绘背景，
-     是已知性能反模式（lib-1 调研确认），在滚动容器 + 大数据量下会显著卡顿 */
+    radial-gradient(1000px 500px at 90% -10%, rgb(165 63 43 / 0.03), transparent 60%),
+    radial-gradient(800px 400px at -8% 105%, rgb(111 91 68 / 0.04), transparent 55%),
+    linear-gradient(to bottom, #f7f4ec, #f3efe4);
+  /* 不用 background-attachment:fixed——Chromium 主线程滚动性能反模式 */
 }
 
 ::selection {
-  background: rgb(99 102 241 / 0.2);
+  background: rgb(187 80 56 / 0.18);
 }
 
 /* 细滚动条 */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgb(148 163 184 / 0.5) transparent;
+  scrollbar-color: rgb(168 159 138 / 0.55) transparent;
 }
 *::-webkit-scrollbar { width: 8px; height: 8px; }
-*::-webkit-scrollbar-thumb { background: rgb(148 163 184 / 0.45); border-radius: 8px; }
+*::-webkit-scrollbar-thumb { background: rgb(168 159 138 / 0.5); border-radius: 8px; }
 *::-webkit-scrollbar-track { background: transparent; }
 
-/* ── 组件级类（复用度高，统一视觉） ───────────────────────── */
+/* ── 组件级类（沿用旧名换肤，未重写组件自动继承新视觉） ──── */
 @layer components {
+  /* 纸面卡：纸白底 + 1px 墨线 + 小圆角 */
   .card {
-    @apply bg-white rounded-2xl border border-slate-200/70 shadow-card;
+    @apply bg-[#fffdf7] rounded-[10px] border border-slate-200 shadow-card;
   }
   .card-hover {
-    @apply transition-all duration-300 hover:-translate-y-0.5 hover:shadow-card-lg hover:border-primary-200;
+    @apply transition-all duration-300 hover:-translate-y-0.5 hover:shadow-card-lg hover:border-slate-300;
   }
+  /* 原玻璃拟态：退化为半透纸面 */
   .glass {
-    @apply bg-white/90 border border-white/60;
+    @apply bg-[#fffdf7]/95 border border-slate-200/80;
   }
   .input {
-    @apply w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white transition-all duration-200
-           focus:outline-none focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 placeholder:text-slate-400;
+    @apply w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white transition-all duration-200
+           focus:outline-none focus:border-primary-600 focus:ring-4 focus:ring-primary-600/10 placeholder:text-slate-400;
   }
   .input-sm {
-    @apply w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white transition-all duration-200
-           focus:outline-none focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 placeholder:text-slate-400;
+    @apply w-full border border-slate-300 rounded-md px-2.5 py-1.5 text-xs bg-white transition-all duration-200
+           focus:outline-none focus:border-primary-600 focus:ring-4 focus:ring-primary-600/10 placeholder:text-slate-400;
   }
-  .btn-primary-glow {
-    @apply relative inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold text-white
-           bg-gradient-to-r from-primary-600 via-primary-500 to-accent-500 bg-[length:150%_100%] bg-left
-           shadow-glow-sm transition-all duration-300 hover:bg-right hover:shadow-glow hover:-translate-y-px
-           active:translate-y-0 active:shadow-glow-sm disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:shadow-glow-sm disabled:hover:translate-y-0;
+  /* 印章红实心主按钮（.btn-primary-glow 为历史别名） */
+  .btn-seal, .btn-primary-glow {
+    @apply relative inline-flex items-center justify-center gap-1.5 rounded-lg font-semibold text-[#fdf9f3]
+           bg-primary-700 shadow-glow-sm transition-all duration-200
+           hover:bg-primary-800 hover:-translate-y-px
+           active:translate-y-0 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0;
   }
-  /* 带未处理项时的主行动按钮：与待处理队列同一色系，hover 加深以保住文字对比度 */
+  /* 带未处理项时的主行动按钮：与待处理队列同一色系 */
   .btn-caution {
-    @apply relative inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold text-white
-           bg-amber-700 shadow-caution transition-all duration-300
+    @apply relative inline-flex items-center justify-center gap-1.5 rounded-lg font-semibold text-white
+           bg-amber-700 shadow-caution transition-all duration-200
            hover:bg-amber-800 hover:-translate-y-px
            active:translate-y-0 active:shadow-caution disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0;
   }
+  /* 历史渐变文字：退化为印章红纯色 */
   .text-gradient {
-    @apply bg-gradient-to-r from-primary-600 via-accent-500 to-flare-500 bg-clip-text text-transparent;
+    @apply text-primary-700;
   }
+  /* 档案标签 chip：小方角，更接近纸标签 */
   .chip {
-    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium;
+    @apply inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium;
+  }
+  /* 印章徽章：完成/状态确认的记忆点元素 */
+  .stamp {
+    @apply inline-flex items-center justify-center gap-1 border-[1.5px] border-primary-600 text-primary-700
+           rounded-[4px] px-2 py-0.5 text-xs font-bold tracking-widest bg-primary-50/60 select-none;
+    font-family: var(--font-display);
+    transform: rotate(-8deg);
+    box-shadow: inset 0 0 0 1px rgb(165 63 43 / 0.15);
+  }
+  /* 金额/数字统一等宽 */
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 }
 
-/* ── 步骤打勾动画（圆环描边） ────────────────────────────── */
+/* ── 骑缝虚线（账簿行分隔） ─────────────────────────────── */
+.hairline {
+  border-color: var(--color-slate-200);
+  border-style: dashed;
+}
+
+/* ── 步骤打勾动画（保留：设置页等仍用） ──────────────────── */
 @keyframes check-draw {
   from { stroke-dashoffset: 26; }
   to { stroke-dashoffset: 0; }
@@ -164,33 +195,27 @@ body {
 
 /* ── 路由过渡 ────────────────────────────────────────────── */
 .route-fade-enter-active {
-  transition: opacity 0.28s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.24s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .route-fade-leave-active {
-  transition: opacity 0.16s ease;
+  transition: opacity 0.14s ease;
 }
 .route-fade-enter-from {
   opacity: 0;
-  transform: translateY(14px);
+  transform: translateY(10px);
 }
 .route-fade-leave-to {
   opacity: 0;
 }
 
-/* ── 渐变扫描（自动匹配动画） ────────────────────────────── */
-.scan-sweep {
-  position: absolute;
-  inset-inline: 0;
-  height: 60%;
-  pointer-events: none;
-  background: linear-gradient(to bottom, transparent, rgb(255 255 255 / 0.5), transparent);
-  animation: scan 1.4s ease-in-out infinite;
-}
+/* ── 弹层过渡（modal：淡入；sheet：上移） ────────────────── */
+.modal-enter-active, .modal-leave-active { transition: opacity 0.22s ease; }
+.modal-enter-from, .modal-leave-to { opacity: 0; }
 
 /* ── 下拉选择箭头美化 ────────────────────────────────────── */
 select.input, select.input-sm {
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238d8470' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 0.6rem center;
   padding-right: 2rem;

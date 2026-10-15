@@ -23,7 +23,7 @@
       <!-- 卡片 1：标准集管理 -->
       <div class="card p-5 mb-6 animate-fade-in-up">
         <div class="flex items-center gap-3 mb-5">
-          <span class="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-600 to-slate-800 text-white shadow-glow-sm flex items-center justify-center shrink-0">
+          <span class="w-10 h-10 rounded-lg bg-slate-700 text-[#fdf9f3] flex items-center justify-center shrink-0">
             <Layers :size="18" />
           </span>
           <div class="min-w-0">
@@ -106,7 +106,7 @@
       <!-- 卡片 2：标准详情 -->
       <div ref="detailCardRef" class="card p-5 animate-fade-in-up" style="animation-delay: 60ms">
         <div class="flex items-center gap-3 mb-4">
-          <span class="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white shadow-glow-sm flex items-center justify-center shrink-0">
+          <span class="w-10 h-10 rounded-lg bg-emerald-700 text-[#fdf9f3] flex items-center justify-center shrink-0">
             <Building2 :size="18" />
           </span>
           <div class="min-w-0">
@@ -120,7 +120,7 @@
           <button v-for="opt in setOptions" :key="opt.id" @click="selectSet(opt.id)"
                   class="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium border transition-all"
                   :class="editedSetId === opt.id
-                    ? 'bg-primary-600 text-white border-transparent shadow-glow-sm'
+                    ? 'bg-primary-700 text-[#fdf9f3] border-transparent'
                     : 'bg-white text-slate-600 border-slate-200 hover:border-primary-300 hover:text-primary-700'">
             {{ opt.label }}
           </button>
@@ -254,7 +254,7 @@
 
       <!-- 保存区：有未保存修改时作为底部悬浮条常驻可见 -->
       <div v-if="dirty" class="sticky bottom-4 z-10 mt-6 -mx-1 px-1 animate-fade-in-up">
-        <div class="glass rounded-2xl border-t border-white/60 shadow-card-lg backdrop-blur-xl px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="glass rounded-[10px] shadow-card-lg px-5 py-3 flex flex-wrap items-center justify-between gap-3">
           <span class="text-xs text-amber-600 flex items-center gap-1.5">
             <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse-soft" />有未保存的修改
           </span>
@@ -262,6 +262,44 @@
         </div>
       </div>
     </template>
+
+    <!-- OCR 识别服务（自原首页迁入；移动端顶栏不再显示 OCR 状态，统一在这里管理） -->
+    <div class="card p-5 mt-6 animate-fade-in-up">
+      <div class="flex items-center gap-3 mb-4">
+        <span class="w-10 h-10 rounded-lg bg-primary-700 text-[#fdf9f3] flex items-center justify-center shrink-0 -rotate-3">
+          <ScanText :size="18" />
+        </span>
+        <div class="min-w-0">
+          <h3 class="font-display text-base font-bold text-slate-800">OCR 识别服务</h3>
+          <p class="text-xs text-slate-400 mt-0.5">图片发票（JPG/PNG）依赖本地 OCR 模型；PDF 发票走文字提取，不受影响</p>
+        </div>
+        <span class="ml-auto chip border shadow-card shrink-0" :class="ocrOnline ? 'bg-emerald-50 text-emerald-800 border-emerald-200/70' : 'bg-primary-50 text-primary-700 border-primary-200/70'">
+          <span class="w-1.5 h-1.5 rounded-full" :class="ocrOnline ? 'bg-emerald-500 animate-pulse-soft' : 'bg-primary-500'" />
+          {{ ocrOnline ? '在线' : '离线' }}
+        </span>
+      </div>
+      <template v-if="!ocrOnline">
+        <div class="flex flex-wrap items-center gap-2">
+          <AppButton v-if="!downloadingModels" variant="primary" size="sm" @click="downloadModels">
+            <Download :size="13" /> 下载 OCR 模型（约 20MB）
+          </AppButton>
+          <span v-else class="chip bg-white text-primary-700 border border-primary-200 shadow-card">
+            <Loader2 :size="13" class="animate-spin" />
+            下载中 {{ downloadProgress.file }} ({{ downloadProgress.index + 1 }}/{{ downloadProgress.total }})
+          </span>
+          <button class="text-xs text-slate-400 hover:text-primary-700 transition-colors" title="下载地址设置" @click="showOcrConfig = !showOcrConfig">
+            <Settings2 :size="14" />
+          </button>
+        </div>
+        <div v-if="showOcrConfig" class="mt-3 flex items-center gap-2 animate-scale-in">
+          <input v-model="modelBaseUrl" class="input !py-1.5 !text-xs flex-1" placeholder="https://github.com/.../releases/download/ocr-models-v1" />
+          <AppButton size="sm" @click="saveOcrConfig">保存</AppButton>
+        </div>
+      </template>
+      <p v-else class="text-xs text-slate-500 flex items-center gap-1.5">
+        <CheckCircle2 :size="13" class="text-emerald-600" /> 模型已就绪，图片发票可直接识别
+      </p>
+    </div>
 
     <ConfirmDialog
       :visible="deleteTarget !== null"
@@ -286,15 +324,50 @@
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import {
   Car, Utensils, Layers, CopyPlus, Plus, CheckCircle2, Copy, Pencil,
   Trash2, Check, X, Building2, ChevronRight, MapPin, Info, Database,
+  ScanText, Download, Loader2, Settings2,
 } from 'lucide-vue-next'
 import AppButton from '../components/ui/AppButton.vue'
 import AppBadge from '../components/ui/AppBadge.vue'
 import ConfirmDialog from '../components/ui/ConfirmDialog.vue'
 import { toast } from '../composables/toast'
+import { useOcrStatus } from '../composables/ocr'
 import type { ReimbursementConfig, StandardSet, ProvinceStandard } from '../types'
+
+// ── OCR 识别服务（自原首页迁入） ──
+const { ocrOnline, refresh: refreshOcr } = useOcrStatus()
+const downloadingModels = ref(false)
+const showOcrConfig = ref(false)
+const modelBaseUrl = ref('')
+const downloadProgress = ref({ file: '', index: 0, total: 0 })
+
+async function downloadModels() {
+  downloadingModels.value = true
+  try {
+    await invoke('download_ocr_models')
+    await refreshOcr()
+    downloadingModels.value = false
+    toast(ocrOnline.value
+      ? 'OCR 模型下载完成，识别服务已就绪，可直接使用，无需重启。'
+      : 'OCR 模型下载完成，但引擎未就绪，请重启应用后使用。', ocrOnline.value ? 'success' : 'error')
+  } catch (e) {
+    downloadingModels.value = false
+    toast(`下载失败: ${e}`, 'error')
+  }
+}
+
+async function saveOcrConfig() {
+  try {
+    await invoke('set_ocr_model_config', { modelBaseUrl: modelBaseUrl.value })
+    showOcrConfig.value = false
+    toast('下载地址已保存', 'success')
+  } catch (e) {
+    toast(`保存失败: ${e}`, 'error')
+  }
+}
 
 const loading = ref(true)
 const loadError = ref('')
@@ -573,5 +646,14 @@ async function handleSave() {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  load()
+  try {
+    const cfg = await invoke<{ model_base_url: string }>('get_ocr_model_config')
+    modelBaseUrl.value = cfg.model_base_url
+  } catch { /* 使用默认值 */ }
+  await listen<{ file: string; index: number; total: number }>('ocr-download-progress', (e) => {
+    downloadProgress.value = e.payload
+  })
+})
 </script>

@@ -1,58 +1,52 @@
 <template>
   <div class="card overflow-hidden animate-fade-in-up">
-    <!-- 封面区 -->
-    <div class="relative overflow-hidden bg-gradient-to-br from-slate-900 via-primary-900 to-accent-700 px-6 py-6">
-      <div class="absolute -top-14 -right-10 w-48 h-48 rounded-full bg-accent-500/20 pointer-events-none" />
-      <div class="absolute -bottom-16 left-1/3 w-44 h-44 rounded-full bg-primary-500/20 pointer-events-none" />
-      <div class="absolute top-5 right-6 opacity-10 text-white rotate-6 pointer-events-none">
-        <MapPin :size="72" />
-      </div>
-
+    <!-- 档案头：牛皮纸标签条 + 纸面信息区 -->
+    <div class="flex items-center justify-between gap-3 px-6 py-2 bg-[#efe7d7] border-b border-dashed border-slate-300">
+      <span class="text-[11px] font-semibold tracking-widest text-slate-600 num">No.{{ String(index).padStart(2, '0') }}</span>
+      <span class="text-[11px] text-slate-500 num truncate">
+        <CalendarDays :size="11" class="inline-block -mt-0.5 mr-1" />{{ trip.travelStart || '—' }} 至 {{ trip.travelEnd || '—' }}
+      </span>
+    </div>
+    <div class="relative px-6 py-5">
       <div class="relative flex flex-wrap items-end justify-between gap-4">
         <div class="min-w-0">
-          <div class="flex items-center gap-2 mb-2">
-            <span class="chip bg-white/15 text-white border border-white/20">出差 {{ index }}</span>
-            <span class="chip bg-white/10 text-white/80 border border-white/10">
-              <CalendarDays :size="12" /> {{ trip.travelStart || '—' }} 至 {{ trip.travelEnd || '—' }}
-            </span>
-          </div>
-          <h3 class="font-display text-2xl md:text-3xl font-extrabold text-white truncate">{{ trip.destination || '未设置目的地' }}</h3>
-          <p class="text-sm text-white/70 mt-1.5">
-            城市间交通 {{ trip.ticketIds.length }} · 发票 {{ trip.matches.length }}
+          <h3 class="font-display text-2xl md:text-3xl font-bold text-slate-900 truncate">{{ trip.destination || '未设置目的地' }}</h3>
+          <p class="text-sm text-slate-500 mt-1.5">
+            城市间交通 <span class="num">{{ trip.ticketIds.length }}</span> · 发票 <span class="num">{{ trip.matches.length }}</span> 张
           </p>
         </div>
         <div class="flex items-center gap-4 shrink-0">
           <!-- 市内交通标准使用率圆环 -->
           <button v-if="ctRing" type="button"
-                  class="shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80 transition-transform duration-200"
-                  :class="ctRing.over ? 'text-rose-400 cursor-pointer hover:scale-105' : 'text-emerald-400 cursor-default'"
+                  class="shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 transition-transform duration-200"
+                  :class="ctRing.over ? 'text-primary-600 cursor-pointer hover:scale-105' : 'text-emerald-700 cursor-default'"
                   :title="ctRing.title" :aria-label="ctRing.title" :aria-expanded="showOverage"
                   @click="ctRing.over && toggleOverage()">
             <DonutChart :percent="ctRing.rate" :tone="ctRing.over ? 'over' : 'ok'" :size="64" :stroke="7">
-              <span class="font-display text-xs font-bold text-white tabular-nums leading-none">{{ Math.round(ctRing.rate) }}%</span>
+              <span class="num text-xs font-bold text-slate-800 leading-none">{{ Math.round(ctRing.rate) }}%</span>
             </DonutChart>
-            <span class="block text-center text-[9px] leading-none text-white/60 mt-1.5 whitespace-nowrap">市内交通</span>
+            <span class="block text-center text-[9px] leading-none text-slate-400 mt-1.5 whitespace-nowrap">市内交通</span>
           </button>
           <!-- 住宿标准使用率圆环 -->
           <button v-if="hotelRing" type="button"
-                  class="shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80 transition-transform duration-200"
-                  :class="hotelRing.over ? 'text-rose-400 cursor-pointer hover:scale-105' : 'text-emerald-400 cursor-default'"
+                  class="shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 transition-transform duration-200"
+                  :class="hotelRing.over ? 'text-primary-600 cursor-pointer hover:scale-105' : 'text-emerald-700 cursor-default'"
                   :title="hotelRing.title" :aria-label="hotelRing.title" :aria-expanded="showOverage"
                   @click="hotelRing.over && toggleOverage()">
             <DonutChart :percent="hotelRing.rate" :tone="hotelRing.over ? 'over' : 'ok'" :size="64" :stroke="7">
-              <span class="font-display text-xs font-bold text-white tabular-nums leading-none">{{ Math.round(hotelRing.rate) }}%</span>
+              <span class="num text-xs font-bold text-slate-800 leading-none">{{ Math.round(hotelRing.rate) }}%</span>
             </DonutChart>
-            <span class="block text-center text-[9px] leading-none text-white/60 mt-1.5 whitespace-nowrap">住宿</span>
+            <span class="block text-center text-[9px] leading-none text-slate-400 mt-1.5 whitespace-nowrap">住宿</span>
           </button>
           <div class="text-right">
-            <p class="text-xs text-white/60">可报销金额</p>
-            <p class="font-display text-3xl md:text-4xl font-extrabold text-white tabular-nums">{{ displayTotal }}</p>
+            <p class="text-xs text-slate-400">可报销金额</p>
+            <p class="num text-3xl md:text-4xl font-bold text-primary-700">{{ displayTotal }}</p>
             <button v-if="analysis && analysis.over" type="button" @click="toggleOverage"
-                    class="mt-1 text-[11px] font-medium text-rose-200 underline decoration-rose-300/50 underline-offset-2 transition-colors hover:text-white">
+                    class="mt-1 text-[11px] font-medium text-primary-700 underline decoration-primary-300 underline-offset-2 transition-colors hover:text-primary-800">
               超出标准 ¥{{ fmt(analysis.overTotal) }}，点击查看
             </button>
-            <p v-else-if="formResult !== null" class="text-[11px] text-white/50 mt-1">按当前报销标准计算</p>
-            <p v-else-if="firstSettled" class="text-[11px] text-white/50 mt-1">按发票原始金额</p>
+            <p v-else-if="formResult !== null" class="text-[11px] text-slate-400 mt-1">按当前报销标准计算</p>
+            <p v-else-if="firstSettled" class="text-[11px] text-slate-400 mt-1">按发票原始金额</p>
           </div>
         </div>
       </div>
@@ -344,7 +338,7 @@
 import { computed, ref, nextTick, onMounted } from 'vue'
 import { watchDebounced } from '@vueuse/core'
 import { invoke } from '@tauri-apps/api/core'
-import { MapPin, CalendarDays, Receipt, ChevronDown, Eye, AlertTriangle, CarTaxiFront, BedDouble, Route } from 'lucide-vue-next'
+import { CalendarDays, Receipt, ChevronDown, Eye, AlertTriangle, CarTaxiFront, BedDouble, Route } from 'lucide-vue-next'
 import AppButton from './ui/AppButton.vue'
 import DonutChart from './ui/DonutChart.vue'
 import ReimbursementForm from './ReimbursementForm.vue'
