@@ -904,6 +904,7 @@ mod tests {
                             dropoff: "国贸".to_string(),
                             amount: 35.0,
                             incomplete_fields: vec![],
+                        row_pos: None,
                         },
                         Itinerary {
                             city: String::new(),
@@ -913,6 +914,7 @@ mod tests {
                             dropoff: "北京南站".to_string(),
                             amount: 40.0,
                             incomplete_fields: vec![],
+                        row_pos: None,
                         },
                     ],
                     itinerary_file: None,

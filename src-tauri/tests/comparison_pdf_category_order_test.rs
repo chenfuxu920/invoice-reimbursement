@@ -4,11 +4,13 @@
 //!       → 高速通行费 → 住宿费 → 餐饮费 → 其他
 //!
 //! 断言：输入故意打乱类别顺序，导出后页面仍按上述类别顺序排列；
-//!       同类别内保持输入顺序（稳定排序）。
+//!       住宿类内部按住宿日期（入住日期）从早到晚排列，其余类别保持输入顺序（稳定排序）。
 
 use std::path::Path;
 
-use invoice_reimbursement_lib::models::invoice::{Invoice, InvoiceCategory, InvoiceSource};
+use invoice_reimbursement_lib::models::invoice::{
+    HotelDetail, Invoice, InvoiceCategory, InvoiceSource,
+};
 use invoice_reimbursement_lib::models::match_result::{MatchResult, MatchType};
 use invoice_reimbursement_lib::pdf::comparison_image_pdf_generator;
 use lopdf::{Dictionary, Object, Stream};
@@ -76,6 +78,28 @@ fn make_match(category: InvoiceCategory, pdf: &Path) -> MatchResult {
         shared_payment_ids: vec![],
         shared_from_invoice_id: None,
     }
+}
+
+fn date(y: i32, m: u32, d: u32) -> chrono::NaiveDate {
+    chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap()
+}
+
+/// 造一张住宿发票：`check_in` 为票面解析出的入住日期（None = 没解析出住宿日期），
+/// `invoice_date` 为开票日期（住宿日期缺失时的兜底排序依据）。
+fn make_hotel_match(
+    pdf: &Path,
+    check_in: Option<chrono::NaiveDate>,
+    invoice_date: chrono::NaiveDate,
+) -> MatchResult {
+    let mut m = make_match(InvoiceCategory::Hotel, pdf);
+    m.invoice.date = invoice_date;
+    m.invoice.hotel_detail = Some(HotelDetail {
+        check_in,
+        check_out: check_in.map(|d| d + chrono::Duration::days(1)),
+        nights: 1,
+        nightly_rate: 100.0,
+    });
+    m
 }
 
 /// 收集某一页的全部内容流字节（解压后拼接）
@@ -201,7 +225,7 @@ fn same_category_keeps_input_order() {
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("out.pdf");
 
-    // 同为住宿，两张发票用不同标记区分先后：期望保持输入顺序
+    // 同为住宿，两张发票用不同标记区分先后：都没有住宿日期、开票日期相同时，期望保持输入顺序
     let first = dir.join("first.pdf");
     let second = dir.join("second.pdf");
     let train = dir.join("train.pdf");
@@ -227,6 +251,117 @@ fn same_category_keeps_input_order() {
     assert_eq!(
         page_marks(&doc, &["MARK_TRAIN", "MARK_HOTEL", "MARK_LODGING"]),
         vec!["MARK_TRAIN", "MARK_HOTEL", "MARK_LODGING"],
-        "车船票排最前，同类别（住宿）内保持输入顺序"
+        "车船票排最前；住宿排序键相同（都无住宿日期、开票日期一致）时保持输入顺序"
+    );
+}
+
+/// 住宿发票按住宿日期（入住日期）从早到晚排列：输入故意乱序，导出后页序必须升序。
+#[test]
+fn hotel_pages_sorted_by_check_in_date() {
+    let dir = std::env::temp_dir().join(format!("cmp_hotel_date_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("out.pdf");
+
+    let may19 = dir.join("h19.pdf");
+    let may17 = dir.join("h17.pdf");
+    let may20 = dir.join("h20.pdf");
+    let train = dir.join("train.pdf");
+    write_marked_pdf(&may19, "MARK_LODGE_B");
+    write_marked_pdf(&may17, "MARK_LODGE_A");
+    write_marked_pdf(&may20, "MARK_LODGE_C");
+    write_marked_pdf(&train, "MARK_TRAIN");
+
+    // 输入顺序：住宿 05-19 → 车票 → 住宿 05-20 → 住宿 05-17
+    let results = vec![
+        make_hotel_match(&may19, Some(date(2026, 5, 19)), date(2026, 5, 20)),
+        make_match(InvoiceCategory::Train, &train),
+        make_hotel_match(&may20, Some(date(2026, 5, 20)), date(2026, 5, 21)),
+        make_hotel_match(&may17, Some(date(2026, 5, 17)), date(2026, 5, 18)),
+    ];
+
+    comparison_image_pdf_generator::generate_comparison_image_pdf(
+        &results,
+        "",
+        &out.to_string_lossy(),
+        None,
+    )
+    .unwrap();
+
+    let doc = lopdf::Document::load(&out).unwrap();
+    assert_eq!(doc.get_pages().len(), 4, "4 张发票应生成 4 页");
+    assert_eq!(
+        page_marks(
+            &doc,
+            &["MARK_TRAIN", "MARK_LODGE_A", "MARK_LODGE_B", "MARK_LODGE_C"]
+        ),
+        vec!["MARK_TRAIN", "MARK_LODGE_A", "MARK_LODGE_B", "MARK_LODGE_C"],
+        "住宿发票页应按入住日期从早到晚排列（05-17 → 05-19 → 05-20），车船票仍在最前"
+    );
+}
+
+/// 没解析出住宿日期的住宿发票：退回开票日期参与排序，不沉底、不乱序。
+#[test]
+fn hotel_without_check_in_uses_invoice_date() {
+    let dir = std::env::temp_dir().join(format!("cmp_hotel_nodate_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("out.pdf");
+
+    // 缺住宿日期但开票 05-20（晚于另一张的 05-18 入住）
+    let no_check_in = dir.join("nodate.pdf");
+    let dated = dir.join("dated.pdf");
+    write_marked_pdf(&no_check_in, "MARK_LODGE_LATE");
+    write_marked_pdf(&dated, "MARK_LODGE_EARLY");
+
+    let results = vec![
+        make_hotel_match(&no_check_in, None, date(2026, 5, 20)),
+        make_hotel_match(&dated, Some(date(2026, 5, 18)), date(2026, 5, 18)),
+    ];
+
+    comparison_image_pdf_generator::generate_comparison_image_pdf(
+        &results,
+        "",
+        &out.to_string_lossy(),
+        None,
+    )
+    .unwrap();
+
+    let doc = lopdf::Document::load(&out).unwrap();
+    assert_eq!(
+        page_marks(&doc, &["MARK_LODGE_EARLY", "MARK_LODGE_LATE"]),
+        vec!["MARK_LODGE_EARLY", "MARK_LODGE_LATE"],
+        "住宿日期缺失时用开票日期排序：05-18 入住的开票 05-18，应排在开票 05-20 的缺日期发票之前"
+    );
+}
+
+/// 同一天入住的多张住宿发票：保持输入的相对顺序（稳定排序）。
+#[test]
+fn same_check_in_date_keeps_input_order() {
+    let dir = std::env::temp_dir().join(format!("cmp_hotel_same_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("out.pdf");
+
+    let a = dir.join("a.pdf");
+    let b = dir.join("b.pdf");
+    write_marked_pdf(&a, "MARK_LODGE_FIRST");
+    write_marked_pdf(&b, "MARK_LODGE_SECOND");
+
+    let results = vec![
+        make_hotel_match(&a, Some(date(2026, 5, 17)), date(2026, 5, 18)),
+        make_hotel_match(&b, Some(date(2026, 5, 17)), date(2026, 5, 18)),
+    ];
+
+    comparison_image_pdf_generator::generate_comparison_image_pdf(
+        &results,
+        "",
+        &out.to_string_lossy(),
+        None,
+    )
+    .unwrap();
+
+    let doc = lopdf::Document::load(&out).unwrap();
+    assert_eq!(
+        page_marks(&doc, &["MARK_LODGE_FIRST", "MARK_LODGE_SECOND"]),
+        vec!["MARK_LODGE_FIRST", "MARK_LODGE_SECOND"],
+        "入住日期相同的住宿发票保持输入顺序"
     );
 }

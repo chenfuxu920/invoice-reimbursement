@@ -483,6 +483,9 @@ pub struct PdfExtraction {
     pub raw_words: Vec<Word>,
     /// 按页组织的表格（find_tables 结果，供单元格引导提取使用）
     pub tables: Vec<Vec<TableInfo>>,
+    /// 每页 (宽, 高)，索引 = 0-based 页码（pdfplumber 页面坐标系，单位 pt）。
+    /// 供解析器把行坐标换算成页面比例（`ItineraryRowPos`），导出时不必再开一次 PDF。
+    pub page_sizes: Vec<(f64, f64)>,
 }
 
 /// 用页面 Word 填充每个单元格的 Type 1-4 文本数据（words/line_text/merged_text/column_text）。
@@ -744,11 +747,18 @@ fn extract_pdfplumber_column_aware(
         let mut word_pages: Vec<OcrPageResult> = Vec::new();
         let mut all_words: Vec<Word> = Vec::new();
         let mut all_tables: Vec<Vec<TableInfo>> = Vec::new();
+        let mut page_sizes: Vec<(f64, f64)> = Vec::new();
         let mut total_words: usize = 0;
 
         for page_result in pdf.pages_iter() {
             let page = page_result.map_err(|e| format!("pdfplumber page: {}", e))?;
             let page_number = page.page_number() as u32;
+            // 页面尺寸按 page_number 索引补齐（页可能被容错跳过，不能只按 push 顺序）
+            let idx = page_number as usize;
+            if page_sizes.len() <= idx {
+                page_sizes.resize(idx + 1, (0.0, 0.0));
+            }
+            page_sizes[idx] = (page.width(), page.height());
             let words = page.extract_words(&WordOptions::default());
             total_words += words.len();
 
@@ -842,6 +852,7 @@ fn extract_pdfplumber_column_aware(
             word_pages,
             raw_words: all_words,
             tables: all_tables,
+            page_sizes,
         })
     });
     match result {

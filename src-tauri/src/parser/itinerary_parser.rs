@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use crate::models::invoice::Itinerary;
+use crate::models::invoice::{Itinerary, ItineraryRowPos};
 use crate::ocr::OcrTextItem;
 use crate::parser::amount_util;
 use crate::parser::station_util;
@@ -45,6 +45,7 @@ fn parse_itinerary_text_impl(all_text: &str) -> Vec<Itinerary> {
             dropoff: String::new(),
             amount: cap[3].parse().unwrap_or(0.0),
             incomplete_fields: Vec::new(),
+        row_pos: None,
         });
     }
 
@@ -91,6 +92,7 @@ fn parse_itinerary_text_impl(all_text: &str) -> Vec<Itinerary> {
                         dropoff: String::new(),
                         amount,
                         incomplete_fields: Vec::new(),
+                    row_pos: None,
                     });
                 }
             }
@@ -141,9 +143,24 @@ pub fn parse_itinerary_with_coords_pages_and_fallback(
     pages: &[crate::ocr::OcrPageResult],
     fallback_texts: Option<&[OcrTextItem]>,
 ) -> Vec<Itinerary> {
+    parse_itinerary_with_coords_pages_sized(pages, fallback_texts, &[])
+}
+
+/// 同上，但带每页尺寸 `(宽, 高)`（pt，pdfplumber 坐标系，索引 = 0-based 页码）：
+/// 每条行程会记下自己所在页与行位置（`ItineraryRowPos`），供对照表逐行标注支付单号。
+/// OCR 路径拿不到页面尺寸时传空表即可（`row_pos` 为 None → 导出回退表格页）。
+pub fn parse_itinerary_with_coords_pages_sized(
+    pages: &[crate::ocr::OcrPageResult],
+    fallback_texts: Option<&[OcrTextItem]>,
+    page_sizes: &[(f64, f64)],
+) -> Vec<Itinerary> {
     let mut all = Vec::new();
     for page in pages {
-        let result = parse_itinerary_with_coords(&page.texts);
+        let size = page_sizes
+            .get(page.page as usize)
+            .copied()
+            .filter(|(w, h)| *w > 0.0 && *h > 0.0);
+        let result = parse_itinerary_with_coords_sized(&page.texts, page.page, size);
         all.extend(result);
     }
     if !all.is_empty() {
@@ -170,6 +187,15 @@ pub fn parse_itinerary_with_coords_pages_and_fallback(
 }
 
 pub fn parse_itinerary_with_coords(texts: &[OcrTextItem]) -> Vec<Itinerary> {
+    parse_itinerary_with_coords_sized(texts, 0, None)
+}
+
+/// 同上，但带页码与页面尺寸：坐标路径解析出的行程会记录行位置（`ItineraryRowPos`）。
+pub fn parse_itinerary_with_coords_sized(
+    texts: &[OcrTextItem],
+    page: u32,
+    page_size: Option<(f64, f64)>,
+) -> Vec<Itinerary> {
     let positioned: Vec<PositionedText> = texts
         .iter()
         .filter_map(|item| {
@@ -187,7 +213,7 @@ pub fn parse_itinerary_with_coords(texts: &[OcrTextItem]) -> Vec<Itinerary> {
         return parse_itinerary_text(texts);
     }
 
-    parse_table_generic(&positioned).unwrap_or_else(|| parse_itinerary_text(texts))
+    parse_table_generic(&positioned, page, page_size).unwrap_or_else(|| parse_itinerary_text(texts))
 }
 
 struct PositionedText {
@@ -250,7 +276,11 @@ fn detect_merged_distance_amount(header: &[&PositionedText]) -> bool {
         .any(|p| p.text.contains("金额") && (p.text.contains("里程") || p.text.contains("公里")))
 }
 
-fn parse_table_generic(positioned: &[PositionedText]) -> Option<Vec<Itinerary>> {
+fn parse_table_generic(
+    positioned: &[PositionedText],
+    page: u32,
+    page_size: Option<(f64, f64)>,
+) -> Option<Vec<Itinerary>> {
     let header = find_header(positioned)?;
 
     let col_map: Vec<(SemanticCol, f64)> = COL_KEYWORDS
@@ -545,6 +575,29 @@ fn parse_table_generic(positioned: &[PositionedText]) -> Option<Vec<Itinerary>> 
                 );
                 t.trim().to_string()
             });
+            // 行位置：纵向用锚点 ± 半个行高（比 y_lo..y_hi 保守，不会跨到下一行）；
+            // PositionedText.x 是文本中心，右边界要往右留出字宽余量
+            let row_pos = page_size.and_then(|(pw, ph)| {
+                if pw <= 0.0 || ph <= 0.0 {
+                    return None;
+                }
+                let top = (y_center - avg_row_h * 0.5).max(0.0);
+                let bottom = (y_center + avg_row_h * 0.5).min(ph);
+                let max_cx = main
+                    .iter()
+                    .chain(cont.iter())
+                    .map(|p| p.x)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                if bottom <= top || !max_cx.is_finite() {
+                    return None;
+                }
+                Some(ItineraryRowPos {
+                    page,
+                    top_ratio: top / ph,
+                    bottom_ratio: bottom / ph,
+                    right_ratio: ((max_cx + 12.0) / pw).clamp(0.0, 1.0),
+                })
+            });
             entries.push(Itinerary {
                 city,
                 date_time,
@@ -553,6 +606,7 @@ fn parse_table_generic(positioned: &[PositionedText]) -> Option<Vec<Itinerary>> 
                 dropoff,
                 amount,
                 incomplete_fields: Vec::new(),
+                row_pos,
             });
         }
     }
@@ -588,6 +642,53 @@ fn parse_table_generic(positioned: &[PositionedText]) -> Option<Vec<Itinerary>> 
 pub fn parse_itinerary_from_tables(
     tables_by_page: &[Vec<crate::pdf::text_extractor::TableInfo>],
 ) -> Option<Vec<Itinerary>> {
+    parse_itinerary_from_tables_sized(tables_by_page, &[])
+}
+
+/// 由一行单元格的包围盒算出该行在页面上的位置比例（缺页面尺寸/行坐标时返回 None）。
+///
+/// 只统计**有内容**的单元格：行程单的空列（如滴滴的空"备注"列）不该把行右边界
+/// 推到页边，否则支付单号会被挤到没有空间可写的位置。
+#[cfg(feature = "pdfplumber")]
+fn row_pos_from_cells(
+    row: &[crate::pdf::text_extractor::TableCellInfo],
+    page: usize,
+    page_sizes: &[(f64, f64)],
+) -> Option<ItineraryRowPos> {
+    let (pw, ph) = *page_sizes.get(page)?;
+    if pw <= 0.0 || ph <= 0.0 {
+        return None;
+    }
+    let mut top = f64::INFINITY;
+    let mut bottom = f64::NEG_INFINITY;
+    let mut right = f64::NEG_INFINITY;
+    for c in row {
+        if c.merged_text.trim().is_empty() && c.text.trim().is_empty() {
+            continue;
+        }
+        top = top.min(c.top);
+        bottom = bottom.max(c.bottom);
+        right = right.max(c.x1);
+    }
+    if !top.is_finite() || bottom <= top {
+        return None;
+    }
+    Some(ItineraryRowPos {
+        page: page as u32,
+        top_ratio: top / ph,
+        bottom_ratio: bottom / ph,
+        right_ratio: (right / pw).clamp(0.0, 1.0),
+    })
+}
+
+/// 同上，但带每页尺寸 `(宽, 高)`（pt，pdfplumber 坐标系）：
+/// 每条行程顺手记下自己在页面上的行位置（`ItineraryRowPos`），供对照表把支付单号
+/// 印到对应行程行旁边——导出时直接复用，不再重新解析行程单。
+#[cfg(feature = "pdfplumber")]
+pub fn parse_itinerary_from_tables_sized(
+    tables_by_page: &[Vec<crate::pdf::text_extractor::TableInfo>],
+    page_sizes: &[(f64, f64)],
+) -> Option<Vec<Itinerary>> {
     let re_amount = Regex::new(r"(\d+(?:\.\d+)?)").unwrap();
     // 站名取值一律走 Layer 2（[`station_util`]）。此前这里用的是不含对侧标签
     // 首字的 `[^\s~]+`，与另外 5 处不一致：`进站：A出站：B` 会被取成整段。
@@ -596,7 +697,7 @@ pub fn parse_itinerary_from_tables(
 
     let mut all_entries: Vec<Itinerary> = Vec::new();
 
-    for tables in tables_by_page {
+    for (page_index, tables) in tables_by_page.iter().enumerate() {
         for table in tables {
             if table.rows.is_empty() {
                 continue;
@@ -790,6 +891,8 @@ pub fn parse_itinerary_from_tables(
                     dropoff,
                     amount,
                     incomplete_fields: Vec::new(),
+                    // 顺手记下这一行在页面上的位置，供对照表把支付单号印到行旁边
+                    row_pos: row_pos_from_cells(row, page_index, page_sizes),
                 });
             }
 
@@ -1356,6 +1459,7 @@ fn parse_tianfutong_format(all_text: &str) -> Vec<Itinerary> {
                 dropoff: cap[4].to_string(),
                 amount,
                 incomplete_fields: Vec::new(),
+            row_pos: None,
             });
         }
     }
@@ -1727,6 +1831,7 @@ fn parse_fallback_format(text: &str) -> Vec<Itinerary> {
                 dropoff: String::new(),
                 amount,
                 incomplete_fields: Vec::new(),
+            row_pos: None,
             });
         }
     }
@@ -2011,6 +2116,7 @@ mod tests {
                 dropoff: "B".to_string(),
                 amount: 35.0,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             Itinerary {
                 city: String::new(),
@@ -2020,6 +2126,7 @@ mod tests {
                 dropoff: "D".to_string(),
                 amount: 40.0,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
         ];
         let all_text = "滴滴出行行程单\n行程时间：2026年4月\n1 专车 04-22 21:30 成都 35.00\n2 专车 04-25 08:48 成都 40.00";
@@ -2038,6 +2145,7 @@ mod tests {
             dropoff: String::new(),
             amount: 35.0,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         enrich_itinerary_years(&mut entries, "2026年4月");
         assert_eq!(entries[0].date_time, "2026-04-22 21:30");
@@ -2053,6 +2161,7 @@ mod tests {
             dropoff: String::new(),
             amount: 35.0,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         enrich_itinerary_years(&mut entries, "滴滴行程单\n无年份信息");
         assert_eq!(entries[0].date_time, "04-22 21:30");
@@ -2069,6 +2178,7 @@ mod tests {
             dropoff: String::new(),
             amount: 40.0,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         enrich_itinerary_years(&mut entries, "行程时间 2026-04-22 至 2026-04-25");
         assert_eq!(entries[0].date_time, "2026-04-25 08:48");
@@ -2087,6 +2197,7 @@ mod tests {
                 dropoff: "B".to_string(),
                 amount: 35.0,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             Itinerary {
                 city: String::new(),
@@ -2096,6 +2207,7 @@ mod tests {
                 dropoff: "D".to_string(),
                 amount: 40.0,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             Itinerary {
                 city: String::new(),
@@ -2105,6 +2217,7 @@ mod tests {
                 dropoff: "F".to_string(),
                 amount: 45.0,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
         ];
         enrich_itinerary_years(&mut entries, "行程时间：2025年12月-2026年1月");
@@ -2131,6 +2244,7 @@ mod tests {
                 dropoff: String::new(),
                 amount: 30.0,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             Itinerary {
                 city: String::new(),
@@ -2140,6 +2254,7 @@ mod tests {
                 dropoff: String::new(),
                 amount: 35.0,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             Itinerary {
                 city: String::new(),
@@ -2149,6 +2264,7 @@ mod tests {
                 dropoff: String::new(),
                 amount: 40.0,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
         ];
         enrich_itinerary_years(&mut entries, "行程时间：2026年3月-5月");
@@ -2230,6 +2346,7 @@ mod tests {
             dropoff: String::new(),
             amount: 51.30,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         assert!(!has_incomplete_entries(&entries));
     }
@@ -2250,6 +2367,7 @@ mod tests {
             dropoff: String::new(),
             amount: 51.30,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         assert!(has_incomplete_entries(&entries));
     }
@@ -2264,6 +2382,7 @@ mod tests {
             dropoff: String::new(),
             amount: 100.0,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         assert!(has_incomplete_entries(&entries));
     }
@@ -2278,6 +2397,7 @@ mod tests {
             dropoff: String::new(),
             amount: 51.30,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         assert!(has_incomplete_entries(&entries));
     }
@@ -2292,6 +2412,7 @@ mod tests {
             dropoff: String::new(),
             amount: 0.0,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         assert!(has_incomplete_entries(&entries));
     }
@@ -2306,6 +2427,7 @@ mod tests {
             dropoff: String::new(),
             amount: 10.0,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         assert!(has_incomplete_entries(&entries));
     }
@@ -2321,6 +2443,7 @@ mod tests {
                 dropoff: String::new(),
                 amount: 51.30,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             Itinerary {
                 city: String::new(),
@@ -2330,6 +2453,7 @@ mod tests {
                 dropoff: String::new(),
                 amount: 114.10,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
         ];
         assert!(has_incomplete_entries(&entries));
@@ -2345,6 +2469,7 @@ mod tests {
             dropoff: String::new(),
             amount: 51.30,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         compute_incomplete_fields(&mut entries);
         assert!(entries[0]
@@ -2363,6 +2488,7 @@ mod tests {
             dropoff: String::new(),
             amount: 51.30,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         compute_incomplete_fields(&mut entries);
         assert!(entries[0].incomplete_fields.is_empty());

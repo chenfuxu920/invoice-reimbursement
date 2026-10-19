@@ -1,9 +1,20 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::path::Path;
 
 use crate::models::invoice::{InvoiceCategory, InvoiceSource};
 use crate::models::match_result::MatchResult;
+
+/// 行程单图片上的一条支付单号标注：贴在对应行程行的右侧，与该行同一水平线。
+/// 行程单图片保持原方向，所以标注是横向文字（与票面文字同方向）。
+#[derive(Clone)]
+struct RowMark {
+    /// 行中心在页面高度上的位置（%）
+    top_pct: f64,
+    /// 行内容右边界在页面宽度上的位置（%）——标注从这里往右排
+    left_pct: f64,
+    text: String,
+}
 
 enum OutputBlock {
     Invoice {
@@ -14,8 +25,12 @@ enum OutputBlock {
     BlankInvoice {
         payment: String,
     },
+    /// 行程单页：图片 + 逐行支付单号标注（位置来自解析时记录的行程行坐标）。
+    /// 缺行坐标（旧数据 / OCR 路径）时 `rows` 非空 → 回退到独立表格页，单号不丢。
     Itinerary {
         imgs: Vec<String>,
+        /// 与 `imgs` 平行：每页图片上要画的标注
+        marks_by_page: Vec<Vec<RowMark>>,
         rows: Vec<(usize, f64, String)>,
     },
 }
@@ -28,23 +43,24 @@ pub fn generate_comparison_html(
 ) -> Result<String, Box<dyn Error>> {
     std::fs::create_dir_all(output_dir)?;
 
-    // 对照单各页按类别排序（车、船票 → 飞机票 → … → 住宿费），同类别内保持原顺序，
-    // 以保证 CityTransport 发票与目录扫描出的行程单 PDF 的顺序对应关系不变。
-    let mut ordered: Vec<&MatchResult> = match_results.iter().collect();
-    ordered.sort_by_key(|r| r.invoice.category.comparison_order());
+    // 对照单各页先按类别、同类别内按业务时间排序，与对照 PDF、信息对照单保持一致
+    // （车、船票 → 飞机票 → … → 住宿费，详见 `export_order`）。
+    let ordered = super::export_order::order_for_statement(match_results);
 
+    // 发票自身的 PDF 不能被当成行程单（key 统一成反斜杠形式再比对）
     let mut seen_pdfs: HashMap<String, &MatchResult> = HashMap::new();
     for result in &ordered {
         if let InvoiceSource::Pdf(pdf_path) = &result.invoice.source {
-            seen_pdfs.entry(pdf_path.clone()).or_insert(result);
+            seen_pdfs.entry(normalize_path(pdf_path)).or_insert(result);
         }
     }
 
     let itinerary_pdfs = find_itinerary_pdfs(invoice_dir, &seen_pdfs);
 
     let mut blocks: Vec<OutputBlock> = Vec::new();
-    let mut global_seq = 0usize;
-    let mut itin_idx = 0usize;
+    // 已用过的行程单：排序后发票顺序会变，必须优先按发票显式关联的 itinerary_file 取
+    // 行程单，找不到才按目录顺序兜底，否则「发票 ↔ 行程单」会错配。
+    let mut used_itinerary_pdfs: HashSet<String> = HashSet::new();
 
     for result in ordered {
         match &result.invoice.source {
@@ -74,10 +90,24 @@ pub fn generate_comparison_html(
 
         if matches!(result.invoice.category, InvoiceCategory::CityTransport) {
             let mut itinerary_imgs: Vec<String> = Vec::new();
-            if itin_idx < itinerary_pdfs.len() {
-                let pdf = &itinerary_pdfs[itin_idx];
+            let itinerary_pdf = result
+                .invoice
+                .itinerary_file
+                .as_ref()
+                .map(|name| Path::new(invoice_dir).join(name))
+                .filter(|p| p.exists())
+                .map(|p| normalize_path(&p.to_string_lossy()))
+                .filter(|p| !used_itinerary_pdfs.contains(p))
+                .or_else(|| {
+                    itinerary_pdfs
+                        .iter()
+                        .map(|p| normalize_path(p))
+                        .find(|p| !used_itinerary_pdfs.contains(p))
+                });
+            if let Some(pdf) = itinerary_pdf {
+                used_itinerary_pdfs.insert(pdf.clone());
                 let imgs =
-                    super::image_embedder::render_pdf_all_pages_to_pngs(pdf, output_dir, dpi)?;
+                    super::image_embedder::render_pdf_all_pages_to_pngs(&pdf, output_dir, dpi)?;
                 for p in imgs {
                     itinerary_imgs.push(
                         p.file_name()
@@ -86,21 +116,44 @@ pub fn generate_comparison_html(
                             .to_string(),
                     );
                 }
-                itin_idx += 1;
             }
 
+            // 支付单号标注：贴在对应行程行右侧（位置来自解析时记录的 `ItineraryRowPos`）。
+            // 未配上支付的行程不写任何字样（留空）。
+            let page_count = itinerary_imgs.len();
+            let mut marks_by_page: Vec<Vec<RowMark>> = vec![Vec::new(); page_count];
             let mut rows: Vec<(usize, f64, String)> = Vec::new();
+            let mut missing_pos = false;
             for (i, itin) in result.invoice.itineraries.iter().enumerate() {
-                global_seq += 1;
                 let pay_id = result
                     .payment_for_itinerary(i)
                     .map(|p| p.transaction_id.clone())
                     .unwrap_or_default();
-                rows.push((global_seq, itin.amount, pay_id));
+                if pay_id.is_empty() {
+                    continue;
+                }
+                rows.push((i + 1, itin.amount, pay_id.clone()));
+                match &itin.row_pos {
+                    Some(pos) if (pos.page as usize) < page_count => {
+                        marks_by_page[pos.page as usize].push(RowMark {
+                            top_pct: (pos.top_ratio + pos.bottom_ratio) / 2.0 * 100.0,
+                            left_pct: pos.right_ratio * 100.0 + 0.5,
+                            text: pay_id,
+                        })
+                    }
+                    // 有单号却不知道它在行程单哪一行 → 整份回退表格页
+                    _ => missing_pos = true,
+                }
+            }
+            if missing_pos {
+                marks_by_page = vec![Vec::new(); page_count];
+            } else {
+                rows.clear();
             }
 
             blocks.push(OutputBlock::Itinerary {
                 imgs: itinerary_imgs,
+                marks_by_page,
                 rows,
             });
         }
@@ -173,7 +226,14 @@ fn build_html(blocks: &[OutputBlock]) -> String {
     html.push_str("\n  .page { page-break-after: always; width: 771px; min-height: 516px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #fff; margin: 0 auto; padding: 0; }");
     html.push_str("\n  .invoice-img { max-width: 95%; max-height: 80%; object-fit: contain; }");
     html.push_str("\n  .payment-bar { width: 100%; text-align: center; padding: 10px 0; font-size: 16px; font-weight: bold; border-top: 2px dashed #333; margin-top: 8px; font-family: \"Consolas\", monospace; }");
-    html.push_str("\n  .itinerary-img { max-width: 92%; max-height: 88%; object-fit: contain; }");
+    // 行程单页：图片原方向 + 逐行支付单号标注（绝对定位贴在对应行程行右侧）
+    html.push_str("\n  .itinerary-wrap { position: relative; display: inline-block; }");
+    html.push_str(
+        "\n  .itinerary-img { max-width: 100%; max-height: 88%; display: block; object-fit: contain; }",
+    );
+    html.push_str("\n  .row-marks { position: absolute; inset: 0; }");
+    html.push_str("\n  .row-mark { position: absolute; white-space: nowrap; font-family: \"Consolas\", monospace; font-size: 10px; line-height: 1; transform: translateY(-50%); }");
+    // 表格页：仅在拿不到行程行坐标（旧数据 / OCR 路径）时兜底
     html.push_str("\n  .table-page { justify-content: flex-start; padding-top: 30px; }");
     html.push_str(
         "\n  .table-page h3 { font-size: 16px; margin-bottom: 15px; letter-spacing: 2px; }",
@@ -213,13 +273,32 @@ fn build_html(blocks: &[OutputBlock]) -> String {
                 }
                 html.push_str("</div>\n");
             }
-            OutputBlock::Itinerary { imgs, rows } => {
-                for img_rel in imgs {
-                    html.push_str("<div class=\"page\">\n  <img class=\"itinerary-img\" src=\"");
+            OutputBlock::Itinerary {
+                imgs,
+                marks_by_page,
+                rows,
+            } => {
+                for (idx, img_rel) in imgs.iter().enumerate() {
+                    let marks = marks_by_page.get(idx).map(|v| v.as_slice()).unwrap_or(&[]);
+                    if marks.is_empty() {
+                        html.push_str("<div class=\"page\">\n  <img class=\"itinerary-img\" src=\"");
+                        html.push_str(img_rel);
+                        html.push_str("\" alt=\"行程单\">\n</div>\n");
+                        continue;
+                    }
+                    html.push_str("<div class=\"page\">\n  <div class=\"itinerary-wrap\">\n    <img class=\"itinerary-img\" src=\"");
                     html.push_str(img_rel);
-                    html.push_str("\" alt=\"行程单\">\n</div>\n");
+                    html.push_str("\" alt=\"行程单\">\n    <div class=\"row-marks\">\n");
+                    for m in marks {
+                        html.push_str(&format!(
+                            "      <div class=\"row-mark\" style=\"top:{:.3}%;left:{:.3}%\">{}</div>\n",
+                            m.top_pct, m.left_pct, m.text
+                        ));
+                    }
+                    html.push_str("    </div>\n  </div>\n</div>\n");
                 }
 
+                // 兜底：没有行坐标时仍出表格页，保证支付单号对得上行程
                 if !rows.is_empty() {
                     let max_rows_per_page: usize = 17;
                     let total: f64 = rows.iter().map(|(_, amt, _)| amt).sum();

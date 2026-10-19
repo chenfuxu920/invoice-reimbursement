@@ -51,6 +51,7 @@ pub fn generate_test_invoices(count: usize) -> Vec<Invoice> {
                 dropoff: "终点".to_string(),
                 amount: amount,
                 incomplete_fields: vec![],
+            row_pos: None,
             }]
         } else {
             vec![]
@@ -280,6 +281,7 @@ mod performance_tests {
                     dropoff: "终点".to_string(),
                     amount: 100.0,
                     incomplete_fields: vec![],
+                row_pos: None,
                 }],
                 itinerary_file: None,
                 remarks: String::new(),
