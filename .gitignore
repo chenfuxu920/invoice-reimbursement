@@ -29,3 +29,10 @@ data/
 
 # opencode plugin runtime files
 .opencode/plugin/
+
+# 本地开发产物（截图/工具缓存/Tauri 生成目录），不入库
+.playwright-cli/
+.workbuddy/
+docs/screenshots-v2/
+scripts/screenshot-v2.mjs
+src-tauri/gen/android/
