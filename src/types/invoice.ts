@@ -22,6 +22,20 @@ export interface HotelDetail {
   nightly_rate: number
 }
 
+/**
+ * 行程在行程单页面上的位置（解析行程单时记录，导出对照表把支付单号
+ * 逐行标到对应行程旁边时复用）。存页面比例而非绝对坐标。
+ */
+export interface ItineraryRowPos {
+  /** 0-based 页码 */
+  page: number
+  /** 行纵向范围（0 = 页顶，1 = 页底） */
+  top_ratio: number
+  bottom_ratio: number
+  /** 行内容右边界（0 = 页左，1 = 页右） */
+  right_ratio: number
+}
+
 export interface Itinerary {
   date_time: string
   provider: string
@@ -30,6 +44,8 @@ export interface Itinerary {
   amount: number
   city?: string
   incomplete_fields: string[]
+  /** 行位置（旧数据 / OCR 路径为 null；导出时缺它则回退到独立表格页） */
+  row_pos?: ItineraryRowPos | null
 }
 
 export interface Invoice {

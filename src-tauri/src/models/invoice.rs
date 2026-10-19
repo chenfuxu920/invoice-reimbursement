@@ -71,6 +71,25 @@ pub struct Invoice {
     pub toll_travel_time: Option<chrono::NaiveDateTime>, // 通行时间（从备注提取，仅 Toll 类）
 }
 
+/// 行程在行程单 PDF 页面上的位置。
+///
+/// 解析行程单时就顺手记下来（表格路径来自单元格坐标，坐标路径来自行锚点），
+/// 导出对照表时直接复用，把支付单号印到对应行程行的旁边，不必把行程单再解析一遍。
+///
+/// 存**比例**而不是绝对坐标：解析用 pdfplumber 坐标（自页顶向下），导出摆放用
+/// PDF 页面坐标（CropBox/MediaBox，自页底向上），两者之间还有裁剪框偏移与页面
+/// 尺寸差异；比例换算可以同时绕开这些差异。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItineraryRowPos {
+    /// 0-based 页码（行程单 PDF 内）
+    pub page: u32,
+    /// 行纵向范围（0 = 页顶，1 = 页底）
+    pub top_ratio: f64,
+    pub bottom_ratio: f64,
+    /// 行内容右边界（0 = 页左，1 = 页右）——支付单号从这条线之后开始印
+    pub right_ratio: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Itinerary {
     pub date_time: String, // 行程时间
@@ -84,6 +103,10 @@ pub struct Itinerary {
     /// 缺失/未提取到的字段名列表，如 ["date_time"] 表示分钟数缺失
     #[serde(default)]
     pub incomplete_fields: Vec<String>,
+    /// 该行程在行程单页面上的行位置（导出对照表用来把支付单号印到行旁边；
+    /// 旧数据或解析不到行坐标时为 None，导出回退到独立表格页）
+    #[serde(default)]
+    pub row_pos: Option<ItineraryRowPos>,
 }
 
 /// 住宿发票详情
@@ -245,6 +268,7 @@ mod tests {
             dropoff: "国贸".to_string(),
             amount: 35.0,
             incomplete_fields: vec![],
+        row_pos: None,
         };
         let invoice = Invoice {
             water_bills: Vec::new(),

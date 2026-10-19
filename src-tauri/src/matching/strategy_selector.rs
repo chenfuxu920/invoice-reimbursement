@@ -110,6 +110,7 @@ mod tests {
                 dropoff: "B站".to_string(),
                 amount: 30.0,
                 incomplete_fields: vec![],
+            row_pos: None,
             }]
         } else {
             vec![]

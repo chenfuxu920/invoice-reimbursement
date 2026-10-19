@@ -690,6 +690,7 @@ mod tests {
             dropoff: "国贸".to_string(),
             amount: 35.0,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let results = vec![
             mr(ticket("t1", "长沙", "上海", "2026-05-20")),
@@ -717,6 +718,7 @@ mod tests {
             dropoff: "国贸".to_string(),
             amount: 35.0,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let results = vec![
             mr(ticket("t1", "长沙", "上海", &format!("{y}-04-25"))),
@@ -743,6 +745,7 @@ mod tests {
                 dropoff: "B".to_string(),
                 amount: 30.0,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             crate::models::invoice::Itinerary {
                 city: String::new(),
@@ -752,6 +755,7 @@ mod tests {
                 dropoff: "D".to_string(),
                 amount: 40.0,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
         ];
         let results = vec![
@@ -826,6 +830,7 @@ mod tests {
             dropoff: "B".to_string(),
             amount: 30.0,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let results = vec![
             mr(ticket("t1", "长沙", "上海", "2026-05-20")),
@@ -851,6 +856,7 @@ mod tests {
             dropoff: "江汉路".to_string(),
             amount: 30.0,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let results = vec![
             mr(ticket("t1", "长沙", "上海", "2026-05-20")),
@@ -875,6 +881,7 @@ mod tests {
             dropoff: "人民广场".to_string(),
             amount: 30.0,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let results = vec![
             mr(ticket("t1", "长沙", "上海", "2026-05-20")),
@@ -900,6 +907,7 @@ mod tests {
             amount: 30.0,
             incomplete_fields: vec![],
             city: String::new(),
+        row_pos: None,
         }];
         let results = vec![
             mr(ticket("t1", "长沙", "武汉", "2026-05-20")),
@@ -926,6 +934,7 @@ mod tests {
             amount: 30.0,
             incomplete_fields: vec![],
             city: "武汉".to_string(),
+        row_pos: None,
         }];
         let results = vec![
             mr(ticket("t1", "长沙", "武汉", "2026-05-20")),
@@ -952,6 +961,7 @@ mod tests {
             amount: 30.0,
             incomplete_fields: vec![],
             city: "上海".to_string(),
+        row_pos: None,
         }];
         let results = vec![
             mr(ticket("t1", "长沙", "武汉", "2026-05-20")),
@@ -977,6 +987,7 @@ mod tests {
             amount: 30.0,
             incomplete_fields: vec![],
             city: "武汉市".to_string(),
+        row_pos: None,
         }];
         let results = vec![
             mr(ticket("t1", "长沙", "武汉", "2026-05-20")),
@@ -1156,6 +1167,7 @@ mod tests {
             amount: 30.0,
             incomplete_fields: vec![],
             city: "杭州市".to_string(),
+        row_pos: None,
         }];
         let results = vec![
             mr(ticket("t1", "长沙", "上海", "2026-05-20")),

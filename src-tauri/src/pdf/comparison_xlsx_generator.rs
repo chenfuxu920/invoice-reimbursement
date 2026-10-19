@@ -180,7 +180,8 @@ fn build_comparison_sheet(
     let mut xlsx_row: u32 = 2;
     let mut seq: u32 = 1;
 
-    for result in match_results {
+    // 行序与对照 PDF / 对照 HTML 一致：先按类别，同类别内按业务时间（详见 `export_order`）
+    for result in super::export_order::order_for_statement(match_results) {
         let invoice = &result.invoice;
         let is_city_transport = matches!(invoice.category, InvoiceCategory::CityTransport);
         let has_itineraries = is_city_transport && !invoice.itineraries.is_empty();
@@ -735,6 +736,7 @@ mod tests {
                             dropoff: "国贸".to_string(),
                             amount: 35.0,
                             incomplete_fields: vec![],
+                        row_pos: None,
                         },
                         Itinerary {
                             city: String::new(),
@@ -744,6 +746,7 @@ mod tests {
                             dropoff: "北京南站".to_string(),
                             amount: 40.0,
                             incomplete_fields: vec![],
+                        row_pos: None,
                         },
                     ],
                     itinerary_file: None,

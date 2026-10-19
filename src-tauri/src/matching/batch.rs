@@ -949,6 +949,7 @@ mod tests {
                 dropoff: "B站".to_string(),
                 amount: 30.00,
                 incomplete_fields: vec![],
+            row_pos: None,
             }],
             itinerary_file: None,
             remarks: String::new(),
@@ -1180,6 +1181,7 @@ mod tests {
                 dropoff: "B站".to_string(),
                 amount: itin_amount,
                 incomplete_fields: vec![],
+            row_pos: None,
             }],
             itinerary_file: None,
             remarks: String::new(),
@@ -1278,6 +1280,7 @@ mod tests {
                 dropoff: "B".to_string(),
                 amount: 30.00,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             Itinerary {
                 city: String::new(),
@@ -1287,6 +1290,7 @@ mod tests {
                 dropoff: "D".to_string(),
                 amount: 40.00,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
         ];
         // 支付顺序故意打乱：p1 对应行程2，p2 对应行程1
@@ -1320,6 +1324,7 @@ mod tests {
                 dropoff: "B".to_string(),
                 amount: 30.00,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             Itinerary {
                 city: String::new(),
@@ -1329,6 +1334,7 @@ mod tests {
                 dropoff: "D".to_string(),
                 amount: 40.00,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             Itinerary {
                 city: String::new(),
@@ -1338,6 +1344,7 @@ mod tests {
                 dropoff: "F".to_string(),
                 amount: 50.00,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
         ];
         let payments = vec![
@@ -1373,6 +1380,7 @@ mod tests {
                 dropoff: "B".to_string(),
                 amount: 30.00,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             Itinerary {
                 city: String::new(),
@@ -1382,6 +1390,7 @@ mod tests {
                 dropoff: "D".to_string(),
                 amount: 100.00,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
         ];
         let payments = vec![
@@ -1415,6 +1424,7 @@ mod tests {
                 dropoff: "B".to_string(),
                 amount: 30.00,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             Itinerary {
                 city: String::new(),
@@ -1424,6 +1434,7 @@ mod tests {
                 dropoff: "D".to_string(),
                 amount: 40.00,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
         ];
         let mut p1 = make_payment_at("p_didi", 30.00, "2025-01-15 09:05");
@@ -1453,6 +1464,7 @@ mod tests {
                 dropoff: "B".to_string(),
                 amount: 30.00,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             Itinerary {
                 city: String::new(),
@@ -1462,6 +1474,7 @@ mod tests {
                 dropoff: "D".to_string(),
                 amount: 40.00,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
             Itinerary {
                 city: String::new(),
@@ -1471,6 +1484,7 @@ mod tests {
                 dropoff: "F".to_string(),
                 amount: 50.00,
                 incomplete_fields: vec![],
+            row_pos: None,
             },
         ];
         let payments = vec![
@@ -1553,6 +1567,7 @@ mod tests {
             dropoff: "B".to_string(),
             amount: 50.00,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let toll = make_toll_invoice("toll1", 10.00, "2025-01-15 09:30:00");
         let payment = make_payment_at("p1", 60.00, "2025-01-15 09:35");
@@ -1610,6 +1625,7 @@ mod tests {
             dropoff: "B".to_string(),
             amount: 50.00,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let toll = make_toll_invoice("toll1", 10.00, "2025-01-15 09:30:00");
         // 支付恰好 60 元（行程+高速费组合）
@@ -1641,6 +1657,7 @@ mod tests {
             dropoff: "B".to_string(),
             amount: 50.00,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let mut inv2 = make_city_transport_invoice("inv2", 40.00);
         inv2.itineraries = vec![Itinerary {
@@ -1651,6 +1668,7 @@ mod tests {
             dropoff: "D".to_string(),
             amount: 40.00,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let toll = make_toll_invoice("toll1", 20.00, "2025-01-15 14:30:00");
         let payments = vec![
@@ -1683,6 +1701,7 @@ mod tests {
             dropoff: "B".to_string(),
             amount: 50.00,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let mut inv2 = make_city_transport_invoice("inv2", 40.00);
         inv2.itineraries = vec![Itinerary {
@@ -1693,6 +1712,7 @@ mod tests {
             dropoff: "D".to_string(),
             amount: 40.00,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         // Toll 通行时间 09:15，更近 inv1（09:00）而非 inv2（14:00）
         let toll = make_toll_invoice("toll1", 20.00, "2025-01-15 09:15:00");
@@ -1733,6 +1753,7 @@ mod tests {
             dropoff: "B".to_string(),
             amount: 50.00,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let toll = make_toll_invoice("toll1", 10.00, "2025-01-15 09:30:00");
         let payments = vec![
@@ -1770,6 +1791,7 @@ mod tests {
             dropoff: "B".to_string(),
             amount: 50.00,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let toll = make_toll_invoice("toll1", 10.00, "2025-01-15 09:30:00");
         // 只有一笔 60 元支付（行程+高速费组合）
@@ -1802,6 +1824,7 @@ mod tests {
             dropoff: "B".to_string(),
             amount: 50.00,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let toll = make_toll_invoice("toll1", 10.00, "2025-01-15 09:30:00");
         let payments = vec![
@@ -1845,6 +1868,7 @@ mod tests {
             dropoff: "B".to_string(),
             amount: 50.00,
             incomplete_fields: vec![],
+        row_pos: None,
         }];
         let payment = make_payment_at("p1", 60.00, "2025-01-15 09:10");
 

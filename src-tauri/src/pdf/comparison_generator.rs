@@ -58,9 +58,12 @@ pub fn generate_comparison_pdf(
     // 标题
     doc.push(elements::Paragraph::new("发票-支付对照表").aligned(genpdf::Alignment::Center));
 
-    // 已匹配项
+    // 已匹配项（与对照 PDF / 对照 HTML / 信息对照单同序：先类别，同类别内按业务时间）
     doc.push(elements::Paragraph::new("\n已匹配项目："));
-    for (i, result) in match_results.iter().enumerate() {
+    for (i, result) in super::export_order::order_for_statement(match_results)
+        .iter()
+        .enumerate()
+    {
         doc.push(elements::Paragraph::new(format!(
             "\n{}. 发票号码：{}  金额：{:.2}  类型：{:?}  差额：{:.2}",
             i + 1,

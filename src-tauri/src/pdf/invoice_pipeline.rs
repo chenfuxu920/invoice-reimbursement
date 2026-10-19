@@ -9,12 +9,13 @@ use crate::parser::invoice_parser::{
     extract_toll_travel_time, parse_hotel_detail, parse_invoice_text, parse_nights_from_remarks,
 };
 #[cfg(feature = "pdfplumber")]
-use crate::parser::itinerary_parser::parse_itinerary_from_tables;
+use crate::parser::itinerary_parser::parse_itinerary_from_tables_sized;
 use crate::parser::itinerary_parser::{
     compute_incomplete_fields, cross_validate_amounts, cross_validate_with_printed_total,
     enrich_itinerary_years, extract_itinerary_printed_total, has_incomplete_entries,
     parse_itinerary_text, parse_itinerary_with_coords_pages_and_fallback,
 };
+use crate::parser::itinerary_parser::parse_itinerary_with_coords_pages_sized;
 use crate::pdf::text_extractor::{self, classify_pdf_document_type, PdfDocumentType};
 use std::path::{Path, PathBuf};
 
@@ -668,7 +669,9 @@ pub fn parse_itinerary_from_pdf(
                     );
 
                     // 优先用 find_tables 单元格解析（merged_text 字段完整，不走坐标拆分）
-                    let table_itin = parse_itinerary_from_tables(&extraction.tables);
+                    // 带页面尺寸：每条行程顺带记下行位置，导出对照表时把支付单号印到行旁边
+                    let table_itin =
+                        parse_itinerary_from_tables_sized(&extraction.tables, &extraction.page_sizes);
                     if let Some(mut itin) = table_itin {
                         if !itin.is_empty() && !has_incomplete_entries(&itin) {
                             // 单元格文本直接取自 PDF，时间无年份（"06-07 20:17"），
@@ -695,9 +698,11 @@ pub fn parse_itinerary_from_pdf(
                     let itineraries = if has_coords {
                         eprintln!("  [pdfplumber] 行程单带坐标，按页 word 级坐标解析");
                         // 关键：用 word_pages（word 级未合并）按页解析，保留单元格坐标
-                        let coord_result = parse_itinerary_with_coords_pages_and_fallback(
+                        // 带页面尺寸（pdfplumber pt 坐标）→ 记录行位置供对照表逐行标注
+                        let coord_result = parse_itinerary_with_coords_pages_sized(
                             &extraction.word_pages,
                             Some(&flat_texts),
+                            &extraction.page_sizes,
                         );
                         if !coord_result.is_empty() && !has_incomplete_entries(&coord_result) {
                             coord_result

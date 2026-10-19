@@ -55,6 +55,7 @@ fn make_city_transport_invoice(id: &str, amount: f64) -> Invoice {
             amount: 30.0,
             city: String::new(),
             incomplete_fields: vec![],
+        row_pos: None,
         }],
         itinerary_file: None,
         remarks: String::new(),

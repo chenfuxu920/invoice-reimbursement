@@ -28,6 +28,7 @@ fn make_trip_invoice(id: &str, amount: f64, itin_time: &str, itin_amount: f64) -
             amount: itin_amount,
             city: String::new(),
             incomplete_fields: vec![],
+        row_pos: None,
         }],
         itinerary_file: None,
         remarks: String::new(),

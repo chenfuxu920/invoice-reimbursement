@@ -7,12 +7,34 @@ use medpdf::{create_blank_page, insert_content_stream};
 
 use super::cjk_font;
 use crate::models::hotel_standard::get_hotel_nightly_rate_std;
-use crate::models::invoice::{InvoiceCategory, InvoiceSource};
+use crate::models::invoice::{InvoiceCategory, InvoiceSource, ItineraryRowPos};
 use crate::models::match_result::MatchResult;
 
 const PAGE_W: f32 = 842.0; // A4 横版 pt (297mm)
 const PAGE_H: f32 = 595.0; // A4 横版 pt (210mm)
 const MM: f32 = 72.0 / 25.4;
+
+/// 支付单号标注的字号上限/下限（pt）。行程单正文经 90° 旋转缩放到导出页后约 5.8pt，
+/// 标注取同一量级即可：与票面文字同方向、同样看得清，也不用把行程单缩小。
+const MARK_MAX_SIZE: f32 = 7.0;
+const MARK_MIN_SIZE: f32 = 4.5;
+/// 折行时两行之间的间距系数（× 字号）
+const MARK_LINE_STEP: f32 = 1.3;
+/// 单号最多折几段：1 行放不下就折行，段数上限（超过就回退表格页）
+const MARK_MAX_LINES: usize = 3;
+
+/// 行程单页上一条「贴着行程行」的支付单号标注（位置与字号在规划阶段算好，绘制阶段直接用）。
+#[derive(Clone)]
+struct RowMark {
+    /// 各段文本：单号一行放不下时折成两段（旋转视角下第二段在第一段「下方」，
+    /// 顺着行程单本身的阅读方向，看起来就是换行）
+    lines: Vec<String>,
+    /// 字号 pt
+    size: f32,
+    /// 文字起点：基线从这里沿 +y' 延伸（与行程单同方向，逆时针 90°），字顶朝 +x'
+    x: f32,
+    y: f32,
+}
 
 enum PageSpec {
     /// 原始 PDF 页矢量嵌入（发票 / 行程单 / PDF 水单页）
@@ -23,6 +45,8 @@ enum PageSpec {
         rotate: bool,
         payment: String,
         over_std: Option<String>,
+        /// 行程单页专有：逐行支付单号标注（空 = 该页不标注）
+        row_marks: Vec<RowMark>,
     },
     /// 手动空发票：虚线框 + 提示
     Blank { payment: String },
@@ -263,6 +287,36 @@ fn page_contents_ids(
     Ok(ids)
 }
 
+/// 源页摆进导出横版页的 cm 矩阵参数与缩放比 `([a,b,c,d,e,f], s)`。
+/// `cm` 变换为 x' = a*x + c*y + e, y' = b*x + d*y + f；`s` 供调用方把源页坐标映射到导出页
+/// （如给行程单页排支付单号清单时，需要知道源页内容边界落在导出页的哪个位置）。
+/// `src_box` 为源页有效区域 (x0,y0,x1,y1)，避免按整页 MediaBox 缩放导致内容过小。
+fn page_matrix(src_box: (f32, f32, f32, f32), rotate: bool, over_std: bool) -> ([f32; 6], f32) {
+    let (bx0, by0, bx1, by1) = src_box;
+    let bw = bx1 - bx0;
+    let bh = by1 - by0;
+    let margin = 8.0 * MM;
+    let bottom_text_h = if over_std { 35.0 * MM } else { 20.0 * MM };
+    let avail_w = PAGE_W - margin * 2.0;
+    let avail_h = PAGE_H - margin * 2.0 - bottom_text_h;
+
+    if rotate {
+        // 竖版源页（行程单 / PDF 水单）→ 横版：逆时针转 90°，头部朝左、尾部朝右
+        // x' = -s*y + e, y' = s*x + f；有效区域左上 (bx0,by1) 转后应居中
+        let s = (avail_w / bh).min(avail_h / bw);
+        let e = PAGE_W / 2.0 + s * (by1 + by0) / 2.0;
+        let f = PAGE_H / 2.0 - s * (bx1 + bx0) / 2.0;
+        ([0.0, s, -s, 0.0, e, f], s)
+    } else {
+        let s = (avail_w / bw).min(avail_h / bh);
+        let target_x = (PAGE_W - s * bw) / 2.0;
+        let target_y = (PAGE_H - s * bh) / 2.0 + 5.0 * MM;
+        let e = target_x - s * bx0;
+        let f = target_y - s * by0;
+        ([s, 0.0, 0.0, s, e, f], s)
+    }
+}
+
 /// 把拷贝的源页面按矩阵缩放/平移嵌入横版 A4，并把 /Contents 包进 `q cm ... Q`。
 /// 内容流开头可能有多余的 Q（如票根以 Q 开头），会弹掉外层 q → 变换丢失 → 内容跑出页面，
 /// 这里先按 q/Q 平衡，把多余的 Q 用前置 q 抵消。
@@ -277,27 +331,11 @@ fn place_page(
     let (bx0, by0, bx1, by1) = src_box;
     let bw = bx1 - bx0;
     let bh = by1 - by0;
-    let margin = 8.0 * MM;
-    let bottom_text_h = if over_std { 35.0 * MM } else { 20.0 * MM };
-    let avail_w = PAGE_W - margin * 2.0;
-    let avail_h = PAGE_H - margin * 2.0 - bottom_text_h;
 
-    // 矩阵参数 (a,b,c,d,e,f)：cm 变换为 x' = a*x + c*y + e, y' = b*x + d*y + f
-    let (a, b, c, d, e, f) = if rotate {
-        // 竖版源页（行程单 / PDF 水单）→ 横版：逆时针转 90°，头部朝左、尾部朝右
-        // x' = -s*y + e, y' = s*x + f；有效区域左上 (bx0,by1) 转后应居中
-        let s = (avail_w / bh).min(avail_h / bw);
-        let e = PAGE_W / 2.0 + s * (by1 + by0) / 2.0;
-        let f = PAGE_H / 2.0 - s * (bx1 + bx0) / 2.0;
-        (0.0, s, -s, 0.0, e, f)
-    } else {
-        let s = (avail_w / bw).min(avail_h / bh);
-        let target_x = (PAGE_W - s * bw) / 2.0;
-        let target_y = (PAGE_H - s * bh) / 2.0 + 5.0 * MM;
-        let e = target_x - s * bx0;
-        let f = target_y - s * by0;
-        (s, 0.0, 0.0, s, e, f)
-    };
+    let (matrix, _s) = page_matrix(src_box, rotate, over_std);
+    let (a, b, c, d, e, f) = (
+        matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5],
+    );
     let matrix = format!("{a} {b} {c} {d} {e} {f}");
 
     {
@@ -675,6 +713,134 @@ fn draw_blank(
     Ok(())
 }
 
+/// 与行程单文字同方向（逆时针 90°）画一段文字。
+///
+/// 行程单摆放时逆时针转了 90°（`x' = e - s*y, y' = f + s*x`），所以票面上的水平文字
+/// 在导出页里是沿 +y' 走向的：基线沿 +y'，字形的「上」沿 -x'。
+/// 因此文字矩阵取 `0 1 -1 0`（行列式 +1，纯旋转）——若写成 `0 1 1 0` 行列式为 -1，
+/// 那是镜像，文字会像被翻面一样左右颠倒。
+/// 文字从基线 `(x, y)` 沿 +y' 延伸，沿 -x' 占据一个字号的高度。
+fn draw_rotated_text(
+    doc: &mut lopdf::Document,
+    page_id: ObjectId,
+    font: &cjk_font::CjkFont,
+    text: &str,
+    size: f32,
+    x: f32,
+    y: f32,
+) -> Result<(), Box<dyn Error>> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    let mut hex = String::new();
+    for c in text.chars() {
+        if let Some(&cid) = font.cid.get(&c) {
+            hex.push_str(&format!("{cid:04X}"));
+        }
+    }
+    append_content(
+        doc,
+        page_id,
+        &format!(
+            "q\nBT\n/{} {} Tf\n0 1 -1 0 {} {} Tm\n<{}> Tj\nET\nQ\n",
+            cjk_font::FONT_KEY,
+            size,
+            x,
+            y,
+            hex
+        ),
+    )
+}
+
+/// 规划行程单页上的逐行标注：每条行程一行，支付单号写在该行内容的右侧（导出页里
+/// 就是该行竖条的顶端外侧），与该行严格对齐。
+///
+/// `rows` 里每项是 `(行位置, 支付单号)`，行位置来自解析行程单时记录的 `ItineraryRowPos`
+/// （见 `models::invoice`），导出不再重新解析行程单。
+///
+/// 返回 `None` = 有某一行放不下（单号太长/页面太满），由调用方回退到独立表格页，
+/// 保证每笔支付单号都查得到。
+fn plan_row_marks(
+    src_box: (f32, f32, f32, f32),
+    rotate: bool,
+    over_std: bool,
+    rows: &[(ItineraryRowPos, String)],
+) -> Option<Vec<RowMark>> {
+    if rows.is_empty() || !rotate {
+        return None;
+    }
+    let (matrix, s) = page_matrix(src_box, rotate, over_std);
+    let (e, f) = (matrix[4], matrix[5]);
+    let (bx0, by1) = (src_box.0, src_box.3);
+    let page_w = src_box.2 - src_box.0;
+    let page_h = src_box.3 - src_box.1;
+    // 版心上边界：标注沿竖直方向延伸时不能越过它（再往上就是页边距）
+    let top_limit = PAGE_H - 8.0 * MM;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for (pos, payment_id) in rows {
+        if payment_id.is_empty() {
+            continue;
+        }
+        // 行的 PDF 坐标（y 自下向上）；行竖条在导出页的水平范围
+        // （x' = e - s*y：行的上边界 PDF y 较大 → 落在导出页更靠左）
+        let y_top = by1 - pos.top_ratio as f32 * page_h;
+        let y_bot = by1 - pos.bottom_ratio as f32 * page_h;
+        let (x_lo, x_hi) = (e - s * y_top, e - s * y_bot);
+        // 该行内容右边界 → 标注起点（导出页 y'）
+        let y_start = f + s * (bx0 + pos.right_ratio as f32 * page_w);
+        let avail = top_limit - y_start;
+        if avail <= 0.0 {
+            return None;
+        }
+        // 单号是数字/字母：按半角 0.5em 估宽（字体子集创建前算不出真宽，估算足够准）
+        let chars: Vec<char> = payment_id.chars().collect();
+        let units = chars.len() as f32 * 0.5;
+        if units <= 0.0 {
+            continue;
+        }
+        let row_w = (x_hi - x_lo).abs();
+        let mut size = MARK_MAX_SIZE.min(avail / units);
+        let mut lines = vec![payment_id.clone()];
+        // 一行放不下（如天府通/高德这类表格占满页宽的行程单）→ 折行。
+        // 折的方向是字高方向（行竖条宽度方向），所以段数多了要确认这一行竖条排得下。
+        if size < MARK_MIN_SIZE {
+            let mut fitted: Option<(f32, usize)> = None;
+            for n in 2..=MARK_MAX_LINES {
+                let per = chars.len().div_ceil(n); // 每段字符数（最后一段可能短）
+                let s = MARK_MAX_SIZE.min(avail / (per as f32 * 0.5));
+                let block_w = s * (1.0 + (n - 1) as f32 * MARK_LINE_STEP);
+                if s >= MARK_MIN_SIZE && block_w <= row_w {
+                    fitted = Some((s, n));
+                    break;
+                }
+            }
+            match fitted {
+                Some((s, n)) => {
+                    let per = chars.len().div_ceil(n);
+                    lines = chars.chunks(per).map(|c| c.iter().collect()).collect();
+                    size = s;
+                }
+                None => return None,
+            }
+        }
+        // 字高方向居中于该行竖条，避免压到相邻行：文字沿 -x' 从基线立起一个字号，
+        // 第 i 段基线在 +x' 方向偏移 i×行距（阅读视角里就是「下一行」）
+        let n = lines.len() as f32;
+        out.push(RowMark {
+            lines,
+            size,
+            x: (x_lo + x_hi) / 2.0 - size * ((n - 1.0) * MARK_LINE_STEP - 1.0) / 2.0,
+            y: y_start,
+        });
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
 fn draw_table(
     doc: &mut lopdf::Document,
     page_id: ObjectId,
@@ -860,6 +1026,7 @@ fn push_water_bill_specs(
                     rotate,
                     payment: String::new(),
                     over_std: None,
+                    row_marks: Vec::new(),
                 });
             }
         } else if super::water_bill::is_image_file(bill) {
@@ -900,10 +1067,11 @@ pub fn generate_comparison_image_pdf_with_ocr(
     destination: Option<&str>,
     mut ocr: Option<&mut crate::ocr::OcrEngine>,
 ) -> Result<(), Box<dyn Error>> {
-    // 对照单各页按类别排序（车、船票 → 飞机票 → … → 住宿费），同类别内保持原顺序。
-    // 稳定排序保证同一发票的「发票页 + 水单 + 行程单/行程表」仍连续成组。
-    let mut ordered: Vec<&MatchResult> = match_results.iter().collect();
-    ordered.sort_by_key(|r| r.invoice.category.comparison_order());
+    // 对照单各页先按类别（车、船票 → 飞机票 → … → 住宿费 → …），同类别内按业务时间
+    // 从早到晚：车船票/飞机票看票面出行日期，通行费看通行时间，住宿费看入住日期，
+    // 市内交通看最早行程时间（详见 `export_order`）。稳定排序保证同时间的页面保持
+    // 原顺序，同一发票的「发票页 + 水单 + 行程单/行程表」仍连续成组。
+    let ordered = super::export_order::order_for_statement(match_results);
 
     let mut specs: Vec<PageSpec> = Vec::new();
     let mut chars: BTreeSet<char> = BTreeSet::new();
@@ -935,6 +1103,7 @@ pub fn generate_comparison_image_pdf_with_ocr(
                         rotate: false,
                         payment,
                         over_std,
+                        row_marks: Vec::new(),
                     });
                 }
             }
@@ -947,11 +1116,55 @@ pub fn generate_comparison_image_pdf_with_ocr(
         if matches!(result.invoice.category, InvoiceCategory::CityTransport)
             && !result.invoice.itineraries.is_empty()
         {
+            // 支付单号逐行标注在行程单上：位置来自解析行程单时记录的 `ItineraryRowPos`，
+            // 导出直接复用，不重新解析。未配上支付的行程不写任何字样（留空）。
+            let mut by_page: std::collections::BTreeMap<u32, Vec<(ItineraryRowPos, String)>> =
+                std::collections::BTreeMap::new();
+            let mut has_any_payment = false;
+            let mut missing_pos = false;
+            for (i, itin) in result.invoice.itineraries.iter().enumerate() {
+                let pay_id = result
+                    .payment_for_itinerary(i)
+                    .map(|p| p.transaction_id.clone())
+                    .unwrap_or_default();
+                if pay_id.is_empty() {
+                    continue;
+                }
+                has_any_payment = true;
+                chars.extend(pay_id.chars());
+                match &itin.row_pos {
+                    Some(pos) => by_page.entry(pos.page).or_default().push((pos.clone(), pay_id)),
+                    // 有单号却不知道它在行程单哪一行（旧数据 / OCR 路径）→ 整份回退表格页
+                    None => missing_pos = true,
+                }
+            }
+
+            let mut marked = false;
             if let Some(filename) = &result.invoice.itinerary_file {
                 let pdf_path = Path::new(invoice_dir).join(filename);
                 if pdf_path.exists() {
                     let src = lopdf::Document::load(&pdf_path)?;
                     let page_count = src.get_pages().len() as u32;
+                    let usable = !by_page.is_empty()
+                        && !missing_pos
+                        && by_page.keys().all(|p| *p < page_count);
+                    let mut plans: Vec<Vec<RowMark>> = vec![Vec::new(); page_count as usize];
+                    if usable {
+                        let mut all_ok = true;
+                        for (p, rows) in &by_page {
+                            match plan_row_marks(src_page_box(&src, *p)?, true, false, rows) {
+                                Some(marks) => plans[*p as usize] = marks,
+                                None => {
+                                    all_ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        marked = all_ok;
+                        if !all_ok {
+                            plans = vec![Vec::new(); page_count as usize];
+                        }
+                    }
                     for p in 0..page_count {
                         specs.push(PageSpec::Invoice {
                             pdf: pdf_path.to_string_lossy().to_string(),
@@ -959,36 +1172,39 @@ pub fn generate_comparison_image_pdf_with_ocr(
                             rotate: true,
                             payment: String::new(),
                             over_std: None,
+                            row_marks: std::mem::take(&mut plans[p as usize]),
                         });
                     }
                 }
             }
 
-            let mut rows: Vec<(usize, f64, String)> = Vec::new();
-            for (i, itin) in result.invoice.itineraries.iter().enumerate() {
-                let pay_id = result
-                    .payment_for_itinerary(i)
-                    .map(|p| p.transaction_id.clone())
-                    .unwrap_or_default();
-                let amt_str = format!("{:.2}", itin.amount);
-                let seq_str = (i + 1).to_string();
-                chars.extend(pay_id.chars());
-                chars.extend(amt_str.chars());
-                chars.extend(seq_str.chars());
-                rows.push((i + 1, itin.amount, pay_id));
-            }
-            if !rows.is_empty() {
-                let total: f64 = rows.iter().map(|(_, amt, _)| amt).sum();
-                let chunks: Vec<_> = rows.chunks(17).collect();
-                for (i, chunk) in chunks.iter().enumerate() {
-                    specs.push(PageSpec::Table {
-                        rows: chunk.to_vec(),
-                        total: if i == chunks.len() - 1 {
-                            Some(total)
-                        } else {
-                            None
-                        },
-                    });
+            if !marked && has_any_payment {
+                // 兜底：标注排不下时（单号过长 / 页面排满 / 缺行位置 / 没关联行程单文件）
+                // 仍出独立表格页，保证支付单号一定对得上行程。
+                // 没有任何支付单号时不生成此页（空表格对审核没有价值）。
+                let mut rows: Vec<(usize, f64, String)> = Vec::new();
+                for (i, itin) in result.invoice.itineraries.iter().enumerate() {
+                    let pay_id = result
+                        .payment_for_itinerary(i)
+                        .map(|p| p.transaction_id.clone())
+                        .unwrap_or_default();
+                    chars.extend(pay_id.chars());
+                    chars.extend(format!("{:.2}", itin.amount).chars());
+                    rows.push((i + 1, itin.amount, pay_id));
+                }
+                if !rows.is_empty() {
+                    let total: f64 = rows.iter().map(|(_, amt, _)| amt).sum();
+                    let chunks: Vec<_> = rows.chunks(17).collect();
+                    for (i, chunk) in chunks.iter().enumerate() {
+                        specs.push(PageSpec::Table {
+                            rows: chunk.to_vec(),
+                            total: if i == chunks.len() - 1 {
+                                Some(total)
+                            } else {
+                                None
+                            },
+                        });
+                    }
                 }
             }
         }
@@ -1005,12 +1221,20 @@ pub fn generate_comparison_image_pdf_with_ocr(
                 rotate,
                 payment,
                 over_std,
+                row_marks,
             } => {
                 let src = lopdf::Document::load(pdf)?;
                 let src_box = src_page_box(&src, *page)?;
                 let page_id = copy_page_safe(&mut doc, &src, *page)?;
                 place_page(&mut doc, page_id, src_box, *rotate, over_std.is_some())?;
                 register_font(&mut doc, page_id, &font)?;
+                // 行程单页：逐行支付单号标注（与该行对齐、与票面文字同方向）
+                for m in row_marks {
+                    for (i, line) in m.lines.iter().enumerate() {
+                        let x = m.x + i as f32 * m.size * MARK_LINE_STEP;
+                        draw_rotated_text(&mut doc, page_id, &font, line, m.size, x, m.y)?;
+                    }
+                }
                 if let Some(ref ov) = over_std {
                     draw_text(
                         &mut doc,
