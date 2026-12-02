@@ -18,46 +18,23 @@ fn category_label(cat: &InvoiceCategory) -> &str {
     }
 }
 
+/// 加载中文字体。
+///
+/// 来源统一走 [`crate::pdf::font_source`]：桌面用系统字体，Android 用随 APK 内嵌的
+/// TrueType 字体 —— 系统自带的 Noto CJK 是 CFF 轮廓，genpdf 依赖的 rusttype
+/// （`Font::from_bytes` 只认 TrueType glyf）解析不了，读它必然失败。
 fn load_chinese_fonts() -> Result<fonts::FontFamily<fonts::FontData>, Box<dyn Error>> {
-    let font_candidates: Vec<(&str, &str)> = if cfg!(target_os = "windows") {
-        vec![
-            ("C:/Windows/Fonts/simhei.ttf", "C:/Windows/Fonts/simhei.ttf"),
-            (
-                "C:/Windows/Fonts/simfang.ttf",
-                "C:/Windows/Fonts/simfang.ttf",
-            ),
-            ("C:/Windows/Fonts/simkai.ttf", "C:/Windows/Fonts/simkai.ttf"),
-        ]
-    } else {
-        vec![
-            (
-                "/usr/share/fonts/truetype/noto-cjk/NotoSansSC-Regular.ttf",
-                "/usr/share/fonts/truetype/noto-cjk/NotoSansSC-Bold.ttf",
-            ),
-            (
-                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-                "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
-            ),
-        ]
-    };
-
-    for (regular_path, bold_path) in font_candidates {
-        if std::path::Path::new(regular_path).exists() {
-            let regular = fonts::FontData::load(regular_path, None)?;
-            let bold = if regular_path != bold_path && std::path::Path::new(bold_path).exists() {
-                fonts::FontData::load(bold_path, None)?
-            } else {
-                regular.clone()
-            };
-            return Ok(fonts::FontFamily {
-                regular: regular.clone(),
-                bold: bold.clone(),
-                italic: regular,
-                bold_italic: bold,
-            });
-        }
-    }
-    Err("No Chinese font found".into())
+    let src = crate::pdf::font_source::load()?;
+    let origin = src.origin;
+    let regular = fonts::FontData::new(src.bytes.into_owned(), None)
+        .map_err(|e| format!("加载中文字体失败（{origin}）: {e}"))?;
+    let bold = regular.clone();
+    Ok(fonts::FontFamily {
+        regular: regular.clone(),
+        bold: bold.clone(),
+        italic: regular,
+        bold_italic: bold,
+    })
 }
 
 pub fn generate_reimbursement_pdf(
