@@ -25,6 +25,7 @@ const MAP: Record<IconName, unknown> = {
   'chevron-down': Search, plus: Search, spinner: Search, check: Inbox, alert: AlertTriangle,
   train: Search, plane: Search, shield: Search, swap: Search, car: Search,
   hotel: Search, meal: Search, toll: Search, clipboard: Inbox,
+  trash: Search, refresh: Search, folder: Inbox, package: Inbox,
 }
 
 const iconComponent = computed(() => MAP[props.icon] ?? Inbox)

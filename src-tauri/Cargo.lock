@@ -2493,7 +2493,6 @@ dependencies = [
  "semver 1.0.28",
  "serde",
  "serde_json",
- "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2505,7 +2504,6 @@ dependencies = [
  "tokio",
  "ttf-parser",
  "uuid",
- "zip 2.4.2",
  "zpdf",
 ]
 

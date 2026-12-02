@@ -9,6 +9,7 @@ import {
   Table2, X, ChevronDown, Plus, Loader2, Check, AlertTriangle,
   TrainFront, Plane, ShieldCheck, ArrowLeftRight, Car, BedDouble,
   UtensilsCrossed, CircleDollarSign, ClipboardList,
+  Trash2, RefreshCw, FolderOpen, Package,
 } from 'lucide-vue-next'
 
 export type IconName =
@@ -17,6 +18,7 @@ export type IconName =
   | 'chevron-down' | 'plus' | 'spinner' | 'check' | 'alert'
   | 'train' | 'plane' | 'shield' | 'swap' | 'car'
   | 'hotel' | 'meal' | 'toll' | 'clipboard'
+  | 'trash' | 'refresh' | 'folder' | 'package'
 
 const props = withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 16 })
 
@@ -45,6 +47,10 @@ const ICONS: Record<IconName, unknown> = {
   meal: UtensilsCrossed,
   toll: CircleDollarSign,
   clipboard: ClipboardList,
+  trash: Trash2,
+  refresh: RefreshCw,
+  folder: FolderOpen,
+  package: Package,
 }
 
 const iconComponent = computed(() => ICONS[props.name])

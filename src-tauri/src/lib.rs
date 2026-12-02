@@ -1,10 +1,12 @@
 pub mod commands;
+pub mod library;
 pub mod matching;
 pub mod models;
 pub mod ocr;
 pub mod parser;
 pub mod pdf;
 pub mod platform;
+pub mod state;
 pub mod updater_portable;
 
 use crate::models::reimbursement_config::{self, ReimbursementConfig};
@@ -470,8 +472,8 @@ struct GlobalImportResult {
     duplicates: Vec<String>,
 }
 
-// 递归遍历目录收集所有文件（collect_files 与移动端导入共用）
-fn collect_files_recursive(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+// 递归遍历目录收集所有文件（文件库入库、collect_files 共用）
+pub(crate) fn collect_files_recursive(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();
     if let Ok(rd) = dir.read_dir() {
         for entry in rd.flatten() {
@@ -883,6 +885,111 @@ async fn publish_output_file(
     platform::publish_output_file(&app, &local_path, &suggested_name)
 }
 
+// ---------------------------------------------------------------- 文件库
+//
+// 「收集」与「解析」解耦：分享/选择/拖拽进来的文件先入文件库（落 app_data_dir，不会被
+// 系统当缓存清掉），前端拿到 LibraryFile 列表后再决定解析哪几个。详见 library.rs。
+
+/// 列出文件库（新的在前）
+#[tauri::command]
+async fn library_list(app: tauri::AppHandle) -> Result<Vec<library::LibraryFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || library::list(&app))
+        .await
+        .map_err(|e| format!("读取文件库失败: {}", e))
+}
+
+/// 把一批路径收进文件库；目录会递归展开，内容相同的文件自动去重
+#[tauri::command]
+async fn library_add(
+    app: tauri::AppHandle,
+    paths: Vec<String>,
+    source: Option<String>,
+) -> Result<library::AddResult, String> {
+    let source = source.unwrap_or_else(|| "unknown".to_string());
+    tauri::async_runtime::spawn_blocking(move || library::add_paths(&app, paths, &source))
+        .await
+        .map_err(|e| format!("入库任务失败: {}", e))?
+}
+
+/// 从文件库删除（连文件本体一起）
+#[tauri::command]
+async fn library_remove(app: tauri::AppHandle, ids: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || library::remove(&app, ids))
+        .await
+        .map_err(|e| format!("删除任务失败: {}", e))?
+}
+
+/// 批量导出原始文件的返回结果
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryExportResult {
+    /// zip 绝对路径
+    pub path: String,
+    /// 实际打包的文件数
+    pub count: usize,
+    /// Android 是否已经弹了分享面板（桌面恒为 false，路径就是最终位置）
+    pub shared: bool,
+}
+
+/// 批量导出原始文件：打包成 zip，再交给平台层发布（Android 分享 / 桌面落盘）
+#[tauri::command]
+async fn library_export_zip(
+    app: tauri::AppHandle,
+    ids: Vec<String>,
+    zip_name: String,
+) -> Result<LibraryExportResult, String> {
+    let handle = app.clone();
+    let (path, count) =
+        tauri::async_runtime::spawn_blocking(move || library::export_zip(&handle, ids, &zip_name))
+            .await
+            .map_err(|e| format!("导出任务失败: {}", e))??;
+    let file_name = std::path::Path::new(&path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("发票文件.zip")
+        .to_string();
+    let published = platform::publish_output_file(&app, &path, &file_name)?;
+    Ok(LibraryExportResult {
+        path,
+        count,
+        shared: published.starts_with("shared:"),
+    })
+}
+
+/// 取走其它 App 分享进来的文件路径（Android；桌面恒为空）。取走即清空，不会重复处理。
+#[tauri::command]
+fn take_shared_files() -> Vec<String> {
+    platform::take_shared_files()
+}
+
+// ---------------------------------------------------------------- 业务状态快照
+//
+// 前端把 store 序列化成 JSON 整体落盘，启动时原样还回去。详见 state.rs。
+
+/// 读取状态快照（首次启动返回 null）
+#[tauri::command]
+async fn state_load(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || state::load(&app))
+        .await
+        .map_err(|e| format!("读取状态任务失败: {}", e))?
+}
+
+/// 保存状态快照（整体覆盖，原子写）
+#[tauri::command]
+async fn state_save(app: tauri::AppHandle, json: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || state::save(&app, &json))
+        .await
+        .map_err(|e| format!("保存状态任务失败: {}", e))?
+}
+
+/// 删除状态快照（彻底重置）
+#[tauri::command]
+async fn state_clear(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || state::clear(&app))
+        .await
+        .map_err(|e| format!("清除状态任务失败: {}", e))?
+}
+
 // 生成对照表 PDF 命令
 #[tauri::command]
 async fn generate_comparison_pdf(
@@ -978,6 +1085,14 @@ pub fn run() {
             stage_input_file_bytes,
             get_export_dir,
             pick_input_directory,
+            library_list,
+            library_add,
+            library_remove,
+            library_export_zip,
+            take_shared_files,
+            state_load,
+            state_save,
+            state_clear,
             publish_output_file,
             segment_trips,
             updater_portable::portable_check_update,
@@ -1012,6 +1127,9 @@ pub fn run() {
 
             let state = app.state::<AppState>();
             *state.ocr_engine.blocking_lock() = engine;
+
+            // 把 AppHandle 交给分享入口：JNI 回调要靠它 emit "library://shared" 事件
+            platform::register_share_intent(&app_handle);
 
             // 加载报销标准配置到进程内全局状态（启动时生效）
             let cfg = reimbursement_config::load_config(&app_handle);
