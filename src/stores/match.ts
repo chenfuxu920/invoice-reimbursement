@@ -399,29 +399,6 @@ export const useMatchStore = defineStore('match', () => {
     return html
   }
 
-  async function saveReimbursementHtml(formInfo: {
-    name: string
-    department: string
-    destination: string
-    travelStart: string
-    travelEnd: string
-    companions: number
-    hotelLevel: string
-  }): Promise<string> {
-    const outputPath = await invoke<string>('generate_reimbursement_html', {
-      matchResults: matches.value,
-      name: formInfo.name,
-      department: formInfo.department,
-      destination: formInfo.destination,
-      travelStart: formInfo.travelStart,
-      travelEnd: formInfo.travelEnd,
-      companions: formInfo.companions,
-      hotelLevel: formInfo.hotelLevel,
-      outputPath: `报销单_${new Date().toISOString().slice(0, 10)}.html`,
-    })
-    return outputPath
-  }
-
   function clearMatches() {
     matches.value = []
     unmatchedInvoices.value = []
@@ -462,7 +439,7 @@ export const useMatchStore = defineStore('match', () => {
     needsSegmentation,
     autoMatch, unmatchInvoice, deleteInvoice, manualMatch, removePayment, updateInvoiceCategory,
     registerManualPayment, remapInvoiceId,
-    renderReimbursementHtml, saveReimbursementHtml, clearMatches,
+    renderReimbursementHtml, clearMatches,
     resegment, moveToTrip, createTripFromTicket, updateMatchInvoice,
     acknowledgeExportGaps, consumeExportAcknowledge,
   }

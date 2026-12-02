@@ -20,7 +20,7 @@ use invoice_reimbursement_lib::models::match_result::{
 use invoice_reimbursement_lib::models::payment::{PaymentRecord, PaymentSource};
 use invoice_reimbursement_lib::parser::itinerary_parser::parse_itinerary_from_tables_sized;
 use invoice_reimbursement_lib::pdf::text_extractor::extract_pdf_column_aware_with_norm;
-use invoice_reimbursement_lib::pdf::{comparison_html_generator, comparison_image_pdf_generator};
+use invoice_reimbursement_lib::pdf::comparison_image_pdf_generator;
 use lopdf::{Dictionary, Object, Stream};
 use std::path::{Path, PathBuf};
 
@@ -436,68 +436,4 @@ fn no_extra_page_when_nothing_is_matched() {
         !text.contains(PAY_ID_1) && !text.contains(PAY_ID_UNPAIRED),
         "没有支付单号可印时，页面上不该出现单号"
     );
-}
-
-#[test]
-fn html_marks_are_positioned_on_rows_without_table() {
-    let dir = temp_dir("payment_marks_html");
-    let inv_dir = dir.join("invoices");
-    let out_dir = dir.join("html");
-    for d in [&inv_dir, &out_dir] {
-        std::fs::create_dir_all(d).unwrap();
-    }
-    let inv = inv_dir.join("inv_city.pdf");
-    let itin = inv_dir.join("it_city.pdf");
-    write_min_pdf(&inv);
-    write_min_pdf(&itin);
-
-    // 手工给 3 条行程配上行位置：HTML 与 PDF 复用同一份 `ItineraryRowPos`
-    let mut itineraries = vec![
-        itinerary_without_pos(195.37),
-        itinerary_without_pos(19.10),
-        itinerary_without_pos(47.20),
-    ];
-    for (i, it) in itineraries.iter_mut().enumerate() {
-        it.row_pos = Some(ItineraryRowPos {
-            page: 0,
-            top_ratio: 0.20 + i as f64 * 0.05,
-            bottom_ratio: 0.24 + i as f64 * 0.05,
-            right_ratio: 0.85,
-        });
-    }
-    let result = make_match(&inv, Some("it_city.pdf".to_string()), itineraries);
-
-    let html_path = comparison_html_generator::generate_comparison_html(
-        &[result],
-        &inv_dir.to_string_lossy(),
-        &out_dir.to_string_lossy(),
-        30,
-    )
-    .unwrap();
-    let html = std::fs::read_to_string(&html_path).unwrap();
-
-    assert!(
-        !html.contains("<table class=\"pay-table\""),
-        "有行坐标时 HTML 不该出表格页\n{html}"
-    );
-    assert!(
-        html.contains("row-mark") && html.contains(PAY_ID_1) && html.contains(PAY_ID_3),
-        "HTML 应把支付单号标在对应行程行上"
-    );
-    assert!(
-        !html.contains(PAY_ID_UNPAIRED),
-        "HTML 未配对行程应留空，不写任何字样"
-    );
-    // 标注必须落在图片容器内（绝对定位），位置用百分比跟随图片缩放
-    let img_pos = html.find("it_city_p0.png").expect("HTML 应包含行程单图片");
-    let wrap_pos = html[..img_pos]
-        .rfind("itinerary-wrap")
-        .expect("图片应在定位容器内");
-    let block = &html[wrap_pos..];
-    assert!(
-        block.contains("top:22.000%") || block.contains("top:22%"),
-        "第 1 条标注应按行中心 (0.20+0.24)/2=22% 定位\n{block}"
-    );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

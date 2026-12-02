@@ -331,7 +331,10 @@ pub fn export_zip(
 // ---------------------------------------------------------------- 内部工具
 
 /// zip 里同名条目会互相覆盖：第二份起改名为 `名字(2).pdf`
-fn unique_entry_name(name: &str, used: &mut HashSet<String>) -> String {
+///
+/// 文件库批量导出与行程素材打包（`trip_materials.rs`）共用这一份实现，
+/// 保证两处的重名规则一致。
+pub(crate) fn unique_entry_name(name: &str, used: &mut HashSet<String>) -> String {
     if used.insert(name.to_string()) {
         return name.to_string();
     }

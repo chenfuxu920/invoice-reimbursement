@@ -47,7 +47,6 @@ sha2 = "0.10"
 # 批量导出原始文件时打包成 zip（Android 走分享面板、桌面落目录）
 zip = { version = "2", default-features = false, features = ["deflate"] }
 calamine = "0.26"
-genpdf = "0.2"
 # OCR 推理（PaddleOCR 模型 + MNN）。optional：由 `ocr` feature 控制。
 # Android x86_64 需从源码编 MNN（上游无该 ABI 预编译包），环境准备与开关策略
 # 见 scripts/android-apk.ps1 与 docs/ANDROID.md「恢复 OCR」。

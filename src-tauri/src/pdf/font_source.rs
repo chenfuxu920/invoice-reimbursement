@@ -2,30 +2,24 @@
 //!
 //! ## 为什么统一到一个地方
 //!
-//! 三处 PDF 生成各自硬编码了系统字体路径：
-//! - [`cjk_font`](super::cjk_font)：对照 PDF（发票图片 + 文字），allsorts 子集化 + lopdf 手写；
-//! - [`comparison_generator`](super::comparison_generator)：对照单，genpdf；
-//! - [`form_generator`](super::form_generator)：报销单，genpdf。
-//!
-//! 它们都只有 Windows（`C:/Windows/Fonts/*`）和 Linux（`/usr/share/fonts/*`）分支，
-//! **Android 上必然全部落空**，用户导出时直接看到「未找到系统 CJK 字体」。
+//! [`cjk_font`](super::cjk_font)（对照 PDF：发票图片 + 文字，allsorts 子集化 + lopdf 手写）
+//! 原先硬编码了系统字体路径，只有 Windows（`C:/Windows/Fonts/*`）和 Linux
+//! （`/usr/share/fonts/*`）分支，**Android 上必然落空**，用户导出时直接看到
+//! 「未找到系统 CJK 字体」。
 //!
 //! ## 为什么 Android 必须内嵌字体，不能读系统字体
 //!
-//! Android 自带中文是 Noto Sans CJK，轮廓是 CFF/OTF：
-//! - genpdf 0.2 依赖 rusttype 0.8，`Font::from_bytes` 只解析 TrueType `glyf`；
-//! - `cjk_font` 用 allsorts 做子集化，其 `subset` 同样只支持 TrueType。
-//!
-//! 两者都吃不下 CFF 字体，所以 APK 里带一份 TrueType 中文字体。桌面端继续用系统字体，
-//! 不增加安装包体积（内嵌字体用 `#[cfg(target_os = "android")]` 限定参与编译）。
+//! Android 自带中文是 Noto Sans CJK，轮廓是 CFF/OTF；而 `cjk_font` 用 allsorts 做子集化，
+//! 其 `subset` 只支持 TrueType `glyf`，吃不下 CFF 字体。所以 APK 里带一份 TrueType
+//! 中文字体。桌面端继续用系统字体，不增加安装包体积（内嵌字体用
+//! `#[cfg(target_os = "android")]` 限定参与编译）。
 //!
 //! ## 字体选择与许可
 //!
 //! 文泉驿微米黑（WenQuanYi Micro Hei），TrueType glyf 轮廓，覆盖 GB2312 与常用扩展汉字，
 //! 许可为 Apache License 2.0 / GPL v3 with font embedding exception，可随应用分发。
-//! 上游以 TTC 形式发布（含 Micro Hei / Mono 两个字体），而 rusttype 的
-//! `FontCollection::into_font()` 遇到多字体集合会报错，所以拆成单字体提交：
-//! 见 `scripts/extract-ttc-font.py` 与 `fonts/README.md`。
+//! 上游以 TTC 形式发布（含 Micro Hei / Mono 两个字体），本项目拆成单字体提交以简化
+//! 字体索引处理：见 `scripts/extract-ttc-font.py` 与 `fonts/README.md`。
 
 use std::borrow::Cow;
 // Android 用内嵌字体，不碰文件系统，这个 import 在那边会变成 unused
@@ -48,9 +42,8 @@ static EMBEDDED: &[u8] = include_bytes!("../../fonts/wqy-microhei-regular.ttf");
 
 /// 桌面系统的候选字体（按优先级）。
 ///
-/// 顺序有讲究：排在前面的必须是**单字体 TrueType**。rusttype 的
-/// `Font::from_bytes` 内部走 `FontCollection::into_font()`，多字体 TTC 会直接报错，
-/// 所以 `simhei.ttf` 在 `simsun.ttc` 之前。
+/// 顺序有讲究：排在前面的必须是**单字体 TrueType**，多字体 TTC 在子集化/嵌入时需要
+/// 额外的集合处理，优先避开；`simhei.ttf` 因此排在 `simsun.ttc` 之前。
 #[cfg(not(target_os = "android"))]
 fn system_candidates() -> &'static [&'static str] {
     if cfg!(target_os = "windows") {
@@ -157,22 +150,6 @@ mod tests {
             // Linux CI 可能真的没装中文字体，不算失败
             Err(e) => eprintln!("跳过：{e}"),
         }
-    }
-
-    /// 报销单 / 对照单走 genpdf，其字体解析依赖 rusttype（只认 TrueType glyf）。
-    /// 这条测试是「这两份 PDF 在手机上能生成」的直接前提。
-    #[test]
-    fn embedded_font_loads_through_genpdf_rusttype() {
-        use genpdf::fonts;
-        let data = fonts::FontData::new(EMBEDDED.to_vec(), None)
-            .expect("rusttype 应能解析内嵌字体（多字体 TTC 会在此失败）");
-        // FontFamily 要求四份数据，实际只有 regular/bold 会被 genpdf 用到
-        let _family = fonts::FontFamily {
-            regular: data.clone(),
-            bold: data,
-            italic: fonts::FontData::new(EMBEDDED.to_vec(), None).unwrap(),
-            bold_italic: fonts::FontData::new(EMBEDDED.to_vec(), None).unwrap(),
-        };
     }
 
     /// 对照 PDF（发票图片 + 文字）走 allsorts 子集化，同样只支持 TrueType glyf。

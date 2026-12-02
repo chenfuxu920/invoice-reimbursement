@@ -7,15 +7,12 @@ pub mod parser;
 pub mod pdf;
 pub mod platform;
 pub mod state;
+pub mod trip_materials;
 pub mod updater_portable;
 
 use crate::models::reimbursement_config::{self, ReimbursementConfig};
-use crate::pdf::comparison_generator;
-use crate::pdf::comparison_html_generator;
 use crate::pdf::comparison_image_pdf_generator;
-use crate::pdf::comparison_xlsx_generator;
 use crate::pdf::form_builder;
-use crate::pdf::form_generator;
 use crate::pdf::form_html_generator;
 use crate::pdf::form_xlsx_generator;
 use crate::pdf::invoice_pipeline::{self, ParseResult};
@@ -329,60 +326,6 @@ async fn manual_match(
     ))
 }
 
-// 生成报销表 PDF 命令
-#[tauri::command]
-async fn generate_form_pdf(
-    match_results: Vec<MatchResult>,
-    name: String,
-    department: String,
-    destination: String,
-    travel_start: String,
-    travel_end: String,
-    companions: u32,
-    hotel_level: String,
-    output_path: String,
-) -> Result<(), String> {
-    let form = form_builder::build_reimbursement_form(
-        &match_results,
-        &name,
-        &department,
-        &destination,
-        &travel_start,
-        &travel_end,
-        companions as usize,
-        &hotel_level,
-    );
-    form_generator::generate_reimbursement_pdf(&form, &output_path).map_err(|e| e.to_string())
-}
-
-// 生成报销单 HTML 命令
-#[tauri::command]
-async fn generate_reimbursement_html(
-    match_results: Vec<MatchResult>,
-    name: String,
-    department: String,
-    destination: String,
-    travel_start: String,
-    travel_end: String,
-    companions: u32,
-    hotel_level: String,
-    output_path: String,
-) -> Result<String, String> {
-    let form = form_builder::build_reimbursement_form(
-        &match_results,
-        &name,
-        &department,
-        &destination,
-        &travel_start,
-        &travel_end,
-        companions as usize,
-        &hotel_level,
-    );
-    form_html_generator::generate_reimbursement_html(&form, &output_path)
-        .map_err(|e| e.to_string())?;
-    Ok(output_path)
-}
-
 // 生成报销单 HTML 内容（不写文件，返回 HTML 字符串）
 #[tauri::command]
 async fn render_reimbursement_html(
@@ -661,25 +604,6 @@ async fn batch_global_import(
         errors,
         duplicates,
     })
-}
-
-// 生成对照单 HTML 命令
-#[tauri::command]
-async fn generate_comparison_html(
-    state: tauri::State<'_, AppState>,
-    match_results: Vec<MatchResult>,
-    invoice_dir: String,
-    output_dir: String,
-) -> Result<String, String> {
-    // 确保 PDFium 已初始化（生成图片需要）
-    let _engine = state.ocr_engine.lock().await;
-    comparison_html_generator::generate_comparison_html(
-        &match_results,
-        &invoice_dir,
-        &output_dir,
-        400,
-    )
-    .map_err(|e| e.to_string())
 }
 
 // 生成对照表 PDF 命令（原始发票页矢量嵌入 + 支付单号文字）
@@ -973,6 +897,33 @@ fn take_shared_files() -> Vec<String> {
     platform::take_shared_files()
 }
 
+// ---------------------------------------------------------------- 行程原始素材
+//
+// 把「一趟行程用到的原件」从文件库里重新归拢成一个 zip：发票原件 + 行程单 + 水单 +
+// 文件库里全部账单。手机上票据是一条条分享进来的，落到文件库后就没有行程视角了，
+// 这个命令负责按名/按路经解析回本体并打包。详见 trip_materials.rs。
+
+/// 打包一趟行程的原始素材
+///
+/// - 桌面：前端先弹「另存为」，`output_path` 是用户选的位置；
+/// - Android：不传 `output_path`，后端写到应用导出目录后走系统分享面板。
+#[tauri::command]
+async fn export_trip_materials(
+    app: tauri::AppHandle,
+    entries: Vec<trip_materials::MaterialEntry>,
+    zip_name: String,
+    title: Option<String>,
+    output_path: Option<String>,
+) -> Result<trip_materials::TripMaterialsExportResult, String> {
+    let handle = app.clone();
+    let title = title.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        trip_materials::export(&handle, entries, &zip_name, &title, output_path)
+    })
+    .await
+    .map_err(|e| format!("导出任务失败: {}", e))?
+}
+
 // ---------------------------------------------------------------- 业务状态快照
 //
 // 前端把 store 序列化成 JSON 整体落盘，启动时原样还回去。详见 state.rs。
@@ -999,34 +950,6 @@ async fn state_clear(app: tauri::AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || state::clear(&app))
         .await
         .map_err(|e| format!("清除状态任务失败: {}", e))?
-}
-
-// 生成对照表 PDF 命令
-#[tauri::command]
-async fn generate_comparison_pdf(
-    match_results: Vec<MatchResult>,
-    unmatched_invoice_ids: Vec<String>,
-    unmatched_payment_ids: Vec<String>,
-    output_path: String,
-) -> Result<(), String> {
-    comparison_generator::generate_comparison_pdf(
-        &match_results,
-        &unmatched_invoice_ids,
-        &unmatched_payment_ids,
-        &output_path,
-    )
-    .map_err(|e| e.to_string())
-}
-
-// 生成完整信息对比 Excel 命令
-#[tauri::command]
-async fn generate_comparison_xlsx(
-    match_results: Vec<MatchResult>,
-    output_path: String,
-) -> Result<String, String> {
-    comparison_xlsx_generator::generate_comparison_xlsx(&match_results, &output_path)
-        .map_err(|e| e.to_string())?;
-    Ok(output_path)
 }
 
 // 多趟出差自动分趟命令：origin 为 None 自动分趟，Some 时以指定出发城市全量重分
@@ -1079,12 +1002,7 @@ pub fn run() {
             import_bill,
             auto_match,
             manual_match,
-            generate_form_pdf,
-            generate_comparison_pdf,
-            generate_comparison_xlsx,
             generate_comparison_image_pdf,
-            generate_comparison_html,
-            generate_reimbursement_html,
             render_reimbursement_html,
             preview_reimbursement_form,
             generate_reimbursement_xlsx,
@@ -1100,6 +1018,7 @@ pub fn run() {
             library_add,
             library_remove,
             library_export_zip,
+            export_trip_materials,
             take_shared_files,
             state_load,
             state_save,

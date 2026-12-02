@@ -1,22 +1,19 @@
-//! 对账单/对照材料三者同序：对照 PDF、对照 HTML、信息对照单 XLSX。
+//! 对照材料同序：对照 PDF。
 //!
 //! 规则：先按发票类别（车、船票 → 飞机票 → 保险费 → 订（退、改签）票 → 市内交通费
 //!       → 高速通行费 → 住宿费 → 餐补 → 其他），同类别内按业务时间从早到晚：
 //!       车船票/飞机票看票面出行日期，高速通行费看通行时间，住宿费看入住日期，
 //!       市内交通看最早行程时间，其余看开票日期。
 //!
-//! 断言：同一组乱序输入，三种导出的顺序完全一致且符合上述规则。
+//! 断言：同一组乱序输入，导出的顺序符合上述规则。
 
 use std::path::Path;
 
-use calamine::{open_workbook_auto, Reader};
 use invoice_reimbursement_lib::models::invoice::{
     HotelDetail, Invoice, InvoiceCategory, InvoiceSource, Itinerary,
 };
 use invoice_reimbursement_lib::models::match_result::{MatchResult, MatchType};
-use invoice_reimbursement_lib::pdf::{
-    comparison_html_generator, comparison_image_pdf_generator, comparison_xlsx_generator,
-};
+use invoice_reimbursement_lib::pdf::comparison_image_pdf_generator;
 use lopdf::{Dictionary, Object, Stream};
 
 /// 造一张最小单页 PDF，内容流里埋一个唯一标记（PDF 会原样保留内容流）
@@ -53,7 +50,7 @@ fn d(y: i32, m: u32, day: u32) -> chrono::NaiveDate {
     chrono::NaiveDate::from_ymd_opt(y, m, day).unwrap()
 }
 
-/// 造一张发票：发票号码 = `mark`（PDF 内容流标记、HTML 图片名、XLSX 发票号都用它）
+/// 造一张发票：发票号码 = `mark`（PDF 内容流标记、HTML 图片名都用它）
 fn make_invoice(category: InvoiceCategory, mark: &str, invoice_date: chrono::NaiveDate) -> Invoice {
     Invoice {
         id: mark.to_string(),
@@ -221,42 +218,15 @@ fn pdf_marks(path: &Path) -> Vec<String> {
     marks
 }
 
-/// 对照 HTML：按出现顺序取发票图片名（`<发票号码>_p0.png`）对应的标记
-fn html_marks(path: &Path) -> Vec<String> {
-    let html = std::fs::read_to_string(path).unwrap();
-    let mut marks: Vec<(usize, String)> = Vec::new();
-    for mark in EXPECTED {
-        if let Some(pos) = html.find(&format!("{mark}_p0.png")) {
-            marks.push((pos, mark.to_string()));
-        }
-    }
-    marks.sort();
-    marks.into_iter().map(|(_, m)| m).collect()
-}
-
-/// 信息对照单 XLSX：读出「发票号码」列（跳过标题/表头/合计行）
-fn xlsx_marks(path: &Path) -> Vec<String> {
-    let mut workbook = open_workbook_auto(path).unwrap();
-    let range = workbook.worksheet_range("完整信息对照单").unwrap();
-    range
-        .rows()
-        .skip(2)
-        .filter_map(|row| row.get(1).map(|c| c.to_string()))
-        .filter(|s| s.starts_with("INV_"))
-        .collect()
-}
-
+/// 对照 PDF：按出现顺序取发票图片名（`<发票号码>_p0.png`）对应的标记
 #[test]
-fn all_three_exports_share_the_same_order() {
+fn comparison_pdf_keeps_business_order() {
     let dir = std::env::temp_dir().join(format!("statement_order_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let out_dir = dir.join("html");
-    std::fs::create_dir_all(&out_dir).unwrap();
 
     let results = build_samples(&dir);
 
-    // 1. 对照 PDF
     let pdf_path = dir.join("对照表含图片.pdf");
     comparison_image_pdf_generator::generate_comparison_image_pdf(
         &results,
@@ -267,20 +237,6 @@ fn all_three_exports_share_the_same_order() {
     .unwrap();
     let pdf_order = pdf_marks(&pdf_path);
     assert_eq!(pdf_order, EXPECTED, "对照 PDF 页序应按类别 → 业务时间");
-
-    // 2. 对照 HTML
-    let html_path =
-        comparison_html_generator::generate_comparison_html(&results, "", &out_dir.to_string_lossy(), 30)
-            .unwrap();
-    let html_order = html_marks(Path::new(&html_path));
-    assert_eq!(html_order, EXPECTED, "对照 HTML 页序应与对照 PDF 一致");
-
-    // 3. 信息对照单 XLSX
-    let xlsx_path = dir.join("信息对照单.xlsx");
-    comparison_xlsx_generator::generate_comparison_xlsx(&results, &xlsx_path.to_string_lossy())
-        .unwrap();
-    let xlsx_order = xlsx_marks(&xlsx_path);
-    assert_eq!(xlsx_order, EXPECTED, "信息对照单行序应与对照 PDF / HTML 一致");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

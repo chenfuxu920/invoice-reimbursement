@@ -1,13 +1,9 @@
 pub mod cjk_font;
-pub mod comparison_generator;
-pub mod comparison_html_generator;
 pub mod comparison_image_pdf_generator;
-pub mod comparison_xlsx_generator;
 pub mod debug_extract;
 pub mod export_order;
 pub mod font_source;
 pub mod form_builder;
-pub mod form_generator;
 pub mod form_html_generator;
 pub mod form_xlsx_generator;
 pub mod image_embedder;
@@ -17,8 +13,6 @@ pub mod medpdf_compat;
 pub mod text_extractor;
 pub mod water_bill;
 mod xlsx_autofit;
-
-pub use comparison_xlsx_generator::generate_comparison_xlsx;
 
 /// 定位发票关联的行程单 PDF。
 ///
