@@ -26,10 +26,12 @@
             <UploadCloud :size="30" />
           </span>
           <p class="font-display text-lg font-bold text-slate-800">
-            {{ isDragging ? '松开，自动分类识别' : '把发票和账单拖到这里' }}
+            {{ isMobile ? '点击选择发票和账单' : (isDragging ? '松开，自动分类识别' : '把发票和账单拖到这里') }}
           </p>
           <p class="text-sm text-slate-400 mt-1.5">
-            也可点击选择文件 · 自动识别：PDF / 图片 → 发票，Excel → 账单（微信/支付宝自动区分）
+            {{ isMobile
+              ? '支持多选 · 自动识别：PDF / 图片 → 发票，Excel → 账单（微信 / 支付宝自动区分）'
+              : '也可点击选择文件 · 自动识别：PDF / 图片 → 发票，Excel → 账单（微信/支付宝自动区分）' }}
           </p>
         </template>
       </div>
@@ -46,9 +48,11 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { UploadCloud, FileText, Table2, Image } from 'lucide-vue-next'
-import { open } from '@tauri-apps/plugin-dialog'
+import { UploadCloud, FileText, Table2, Image, Loader2 } from 'lucide-vue-next'
 import { INVOICE_EXT, BILL_EXT, classifyPaths, useDropZone } from '../composables/useDropZone'
+import { isMobile } from '../composables/platform'
+import { ACCEPT_TICKETS, pickFiles } from '../composables/filePicker'
+import { toast } from '../composables/toast'
 
 defineProps<{ loading?: boolean }>()
 const emit = defineEmits<{
@@ -62,15 +66,22 @@ const { isDragging } = useDropZone((invoices, bills) => {
 })
 
 async function openFilePicker() {
-  const selected = await open({
-    multiple: true,
-    filters: [{
-      name: '发票与账单',
-      extensions: [...INVOICE_EXT, ...BILL_EXT],
-    }],
-  })
-  if (!selected) return
-  const { invoices, bills } = classifyPaths(Array.isArray(selected) ? selected : [selected])
+  let paths: string[]
+  try {
+    // 桌面=plugin-dialog、Android=隐藏 file input + 后端字节落盘，两边拿到的都是真实路径，
+    // 扩展名也一定还在，下面的分类才分得对
+    paths = await pickFiles({
+      multiple: true,
+      filters: [{ name: '发票与账单', extensions: [...INVOICE_EXT, ...BILL_EXT] }],
+      accept: ACCEPT_TICKETS,
+    })
+  } catch (e) {
+    console.error('读取所选文件失败:', e)
+    toast('读取所选文件失败：' + e, 'error')
+    return
+  }
+  if (!paths.length) return
+  const { invoices, bills } = classifyPaths(paths)
   if (invoices.length) emit('files-selected', invoices)
   if (bills.length) emit('bills-import', bills)
 }

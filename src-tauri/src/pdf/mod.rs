@@ -11,6 +11,8 @@ pub mod form_html_generator;
 pub mod form_xlsx_generator;
 pub mod image_embedder;
 pub mod invoice_pipeline;
+// medpdf 两个基础函数的本地等价实现（去掉 fontconfig/freetype 传递依赖，Android 交叉编译需要）
+pub mod medpdf_compat;
 pub mod text_extractor;
 pub mod water_bill;
 mod xlsx_autofit;

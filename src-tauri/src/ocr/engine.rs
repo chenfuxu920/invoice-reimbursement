@@ -2,9 +2,13 @@ use super::structured_output::{
     BoundingBox, OcrStructuredOutput, OcrTextBlock, PageLayout, RegionType, TextBlockType,
     TextRegion,
 };
+// ocr_available 由 build.rs 依据「ocr feature 是否开启 + 目标是否 Android」生成。
+// Android 上 ocr-rs（MNN）暂不编译，详见 docs/ANDROID.md。
+#[cfg(ocr_available)]
 use ocr_rs::{OcrEngine as PaddleOcrEngine, TextBox};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+#[cfg(ocr_available)]
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
@@ -47,14 +51,42 @@ pub fn bbox_to_json(x0: f64, y0: f64, x1: f64, y1: f64, score: f64) -> serde_jso
     })
 }
 
+/// OCR 不可用时的统一错误文案（Android 首版 / 关闭 ocr feature）
+#[cfg(not(ocr_available))]
+fn ocr_unavailable_message() -> String {
+    "当前平台未启用 OCR 文字识别（Android 版首版暂未编译 MNN 推理库）。\
+     电子发票/行程单的 PDF 文字层解析、导入导出、报表生成均正常可用。"
+        .to_string()
+}
+
+/// OCR 引擎句柄。
+///
+/// 两种形态：
+/// - `ocr_available`（桌面 + `ocr` feature）：真正持有 ocr-rs 的 PaddleOCR/MNN 引擎；
+/// - 其余情况（Android / `--no-default-features`）：stub，`health()` 恒 false，
+///   `recognize_*` 返回明确错误。PDF 文字层解析（pdfplumber）不经过这里，不受影响。
+#[cfg(ocr_available)]
 pub struct OcrEngine {
     engine: Option<PaddleOcrEngine>,
+}
+
+/// OCR 不可用时的占位引擎（Android 首版 / 关闭 ocr feature）
+#[cfg(not(ocr_available))]
+pub struct OcrEngine {
+    _stub: (),
 }
 
 impl OcrEngine {
     /// 创建未初始化的引擎（模型未安装，recognize_* 将返回错误，文本提取不受影响）
     pub fn uninitialized() -> Self {
-        Self { engine: None }
+        #[cfg(ocr_available)]
+        {
+            Self { engine: None }
+        }
+        #[cfg(not(ocr_available))]
+        {
+            Self { _stub: () }
+        }
     }
 
     /// 创建新的 OCR 引擎并加载模型
@@ -63,6 +95,7 @@ impl OcrEngine {
     ///   - PP-OCRv5_mobile_rec.mnn (识别模型)
     ///   - ppocr_keys_v5.txt (字典文件)
     /// 模型文件不存在时返回未初始化引擎（不报错，OCR 不可用但应用正常运行）
+    #[cfg(ocr_available)]
     pub fn new(models_dir: &str) -> Result<Self, String> {
         let det_model = Path::new(models_dir).join("PP-OCRv5_mobile_det.mnn");
         let rec_model = Path::new(models_dir).join("PP-OCRv5_mobile_rec.mnn");
@@ -92,12 +125,26 @@ impl OcrEngine {
         })
     }
 
+    /// 不支持 OCR 的目标上恒返回未初始化引擎
+    #[cfg(not(ocr_available))]
+    pub fn new(_models_dir: &str) -> Result<Self, String> {
+        Ok(Self::uninitialized())
+    }
+
     /// 健康检查 - 返回 OCR 引擎是否可用（模型是否已加载）
     pub fn health(&self) -> Result<bool, String> {
-        Ok(self.engine.is_some())
+        #[cfg(ocr_available)]
+        {
+            Ok(self.engine.is_some())
+        }
+        #[cfg(not(ocr_available))]
+        {
+            Ok(false)
+        }
     }
 
     /// 识别图片中的文字
+    #[cfg(ocr_available)]
     pub fn recognize_image(&mut self, file_path: &str) -> Result<OcrImageResponse, String> {
         let engine = self
             .engine
@@ -133,7 +180,14 @@ impl OcrEngine {
         Ok(OcrImageResponse { texts })
     }
 
+    /// 识别图片中的文字（OCR 不可用）
+    #[cfg(not(ocr_available))]
+    pub fn recognize_image(&mut self, _file_path: &str) -> Result<OcrImageResponse, String> {
+        Err(ocr_unavailable_message())
+    }
+
     /// 识别内存中图片的文字（用于 PDF 逐页处理）
+    #[cfg(ocr_available)]
     pub fn recognize_rgb_image(
         &mut self,
         img: &image::RgbImage,
@@ -169,6 +223,15 @@ impl OcrEngine {
             .collect();
 
         Ok(OcrImageResponse { texts })
+    }
+
+    /// 识别内存中图片的文字（OCR 不可用）
+    #[cfg(not(ocr_available))]
+    pub fn recognize_rgb_image(
+        &mut self,
+        _img: &image::RgbImage,
+    ) -> Result<OcrImageResponse, String> {
+        Err(ocr_unavailable_message())
     }
 
     /// 识别 PDF 中的文字
@@ -229,6 +292,13 @@ impl OcrEngine {
         detected
     }
 
+    /// 识别图文方向（OCR 不可用）
+    #[cfg(not(ocr_available))]
+    fn detect_upright_rotation(&mut self, _image_path: &str) -> Option<u16> {
+        None
+    }
+
+    #[cfg(ocr_available)]
     fn detect_upright_rotation(&mut self, image_path: &str) -> Option<u16> {
         let engine = self.engine.as_mut()?;
         let image = image::open(image_path).ok()?;
@@ -306,6 +376,7 @@ fn direction_cache_key(image_path: &str) -> Option<(String, u64, u64)> {
 
 /// 单个文本行：裁剪后按 0/90/180/270 各识别一次，取置信度最高的方向。
 /// 只认「有实际文字」的识别结果（≥2 个非空白字符），纯图形/线条会被自然排除。
+#[cfg(ocr_available)]
 fn best_rotation_for_text_line(
     engine: &PaddleOcrEngine,
     image: &image::DynamicImage,
@@ -344,6 +415,7 @@ fn best_rotation_for_text_line(
 }
 
 /// 多行投票：每个方向取该方向的最高置信度，最高票需够高且明显领先次高票。
+#[cfg(ocr_available)]
 fn pick_upright_rotation(votes: &[(u16, f32)]) -> Option<u16> {
     let mut best = [0.0f32; 4];
     for (deg, conf) in votes {

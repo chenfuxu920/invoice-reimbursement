@@ -4,6 +4,7 @@ pub mod models;
 pub mod ocr;
 pub mod parser;
 pub mod pdf;
+pub mod platform;
 pub mod updater_portable;
 
 use crate::models::reimbursement_config::{self, ReimbursementConfig};
@@ -469,7 +470,7 @@ struct GlobalImportResult {
     duplicates: Vec<String>,
 }
 
-// 递归遍历目录收集所有文件
+// 递归遍历目录收集所有文件（collect_files 与移动端导入共用）
 fn collect_files_recursive(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();
     if let Ok(rd) = dir.read_dir() {
@@ -822,9 +823,64 @@ async fn open_file_with_system(file_path: String) -> Result<(), String> {
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
-        return Err("不支持的操作系统".to_string());
+        // 移动端没有「用系统默认程序打开本地文件」的通用能力：
+        // tauri-plugin-opener 的 Android 实现只处理 URL，不处理本地文件路径。
+        // 移动端由前端走分享 / 应用内预览路径（见 platform/mod.rs 导出说明）。
+        Err("移动端暂不支持直接打开本地文件，请使用导出/分享".to_string())
     }
-    Ok(())
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        Ok(())
+    }
+}
+
+// ── 移动端文件桥 ─────────────────────────────────────────────
+// Android 的系统文件选择器只给 content:// URI，Rust 侧无法用 std::fs 直接打开。
+// 前端在 Android 上用 WebView 的 <input type="file"> 读到字节后经下面这条命令落盘，
+// 拿到真实路径再交给既有的解析命令。桌面端不会用到这几条命令。
+// 设计说明见 platform/mod.rs 文件头。
+
+// 把前端读到的文件内容落盘，返回后端可读的绝对路径（Android 输入通道）
+// name 必须带扩展名：发票/行程单/账单的类型判定依赖后缀
+#[tauri::command]
+async fn stage_input_file_bytes(
+    app: tauri::AppHandle,
+    name: String,
+    data_base64: String,
+) -> Result<String, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.as_bytes())
+        .map_err(|e| format!("文件内容解码失败: {}", e))?;
+    platform::stage_input_file_bytes(&app, &name, &bytes)
+}
+
+// 返回导出目录绝对路径（Android 没有目录选择对话框，前端需要自己拼输出路径）
+#[tauri::command]
+async fn get_export_dir(app: tauri::AppHandle) -> Result<String, String> {
+    platform::export_dir_string(&app)
+}
+
+// 选择文件夹并返回其中的文件路径（Android 输入通道）。
+// 上游三条路都不支持目录选择，这里走 SAF：Kotlin 选目录 + 递归复制到 cache，再回传真实路径。
+// 详见 platform/android_dir_picker.rs。桌面端走前端 plugin-dialog，不会调用此命令。
+#[tauri::command]
+async fn pick_input_directory() -> Result<Vec<String>, String> {
+    // pick_directory 会阻塞等待用户操作（最长 180s），必须放到阻塞线程池，
+    // 否则会占住 async runtime 的 worker 线程。
+    tauri::async_runtime::spawn_blocking(platform::pick_input_directory)
+        .await
+        .map_err(|e| format!("目录选择任务失败: {e}"))?
+}
+
+// 导出文件发布给用户：桌面原型返回原路径；Android 走系统分享（见 platform/mod.rs）
+#[tauri::command]
+async fn publish_output_file(
+    app: tauri::AppHandle,
+    local_path: String,
+    suggested_name: String,
+) -> Result<String, String> {
+    platform::publish_output_file(&app, &local_path, &suggested_name)
 }
 
 // 生成对照表 PDF 命令
@@ -869,12 +925,19 @@ fn segment_trips(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
+
+    // updater 只在桌面注册：移动端没有自更新机制，而且它的 reqwest 用 `rustls-no-provider`，
+    // Android 上缺 crypto provider 会在初始化构建 Client 时 panic。
+    // 详见 Cargo.toml 里 `[target.'cfg(not(target_os = "android"))'.dependencies]` 的说明。
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+
+    builder
         .manage(AppState {
             ocr_engine: AsyncMutex::new(OcrEngine::uninitialized()),
         })
@@ -912,6 +975,10 @@ pub fn run() {
             render_pdf_preview,
             debug_extract_texts,
             open_file_with_system,
+            stage_input_file_bytes,
+            get_export_dir,
+            pick_input_directory,
+            publish_output_file,
             segment_trips,
             updater_portable::portable_check_update,
             updater_portable::portable_download_update,

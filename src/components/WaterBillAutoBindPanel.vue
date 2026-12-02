@@ -20,7 +20,8 @@
         <AppButton size="sm" variant="soft" :loading="store.loading" @click="handlePick(false)">
           <FileUp :size="13" /> 选择水单
         </AppButton>
-        <AppButton size="sm" :loading="store.loading" @click="handlePick(true)">
+        <!-- Android 没有文件夹选择：多选的「选择水单」已能覆盖同一场景，入口隐藏避免误导 -->
+        <AppButton v-if="!isAndroid" size="sm" :loading="store.loading" @click="handlePick(true)">
           <FolderOpen :size="13" /> 选择文件夹
         </AppButton>
         <AppButton v-if="store.autoBindable.length" size="sm" variant="primary"
@@ -124,6 +125,7 @@ import WaterBillLightbox from './WaterBillLightbox.vue'
 import AppBadge from './ui/AppBadge.vue'
 import AppButton from './ui/AppButton.vue'
 import { toast } from '../composables/toast'
+import { isAndroid } from '../composables/platform'
 
 const props = defineProps<{ invoices: Invoice[] }>()
 const emit = defineEmits<{ (e: 'apply', bindings: Record<string, string[]>): void }>()

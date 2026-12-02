@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop-updater",
+  "description": "应用自更新能力。仅桌面平台：移动端没有自更新机制，且 tauri-plugin-updater 在 Android 目标下根本不编译（见 Cargo.toml 的 target 条件依赖）。如果把 updater:default 放进 default.json，Android 构建会在 tauri-build 阶段报 `Permission updater:default not found`。",
+  "platforms": ["windows", "macOS", "linux"],
+  "windows": ["main"],
+  "permissions": ["updater:default"]
+}

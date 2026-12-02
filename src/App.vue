@@ -65,13 +65,14 @@
             <span class="w-1.5 h-1.5 rounded-full" :class="ocrOnline ? 'bg-emerald-500 animate-pulse-soft' : 'bg-primary-500'" />
             OCR {{ ocrOnline ? '在线' : '离线' }}
           </span>
-          <button @click="onCheckClick" title="检查更新" :aria-label="'检查更新'"
+          <!-- 移动端没有应用自更新（plugin-updater 与便携版命令都不适用），入口一并隐藏 -->
+          <button v-if="!isAndroid" @click="onCheckClick" title="检查更新" :aria-label="'检查更新'"
                   class="relative w-9 h-9 rounded-lg text-slate-400 hover:text-primary-700 hover:bg-white transition-all flex items-center justify-center">
             <RefreshCw v-if="checking" :size="17" class="animate-spin" />
             <Download v-else :size="17" />
             <span v-if="hasUpdate" class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-primary-600 ring-2 ring-white" />
           </button>
-          <a href="https://github.com/chenfuxu920/invoice-reimbursement" title="GitHub 仓库"
+          <a v-if="!isAndroid" href="https://github.com/chenfuxu920/invoice-reimbursement" title="GitHub 仓库"
              class="hidden sm:flex w-9 h-9 rounded-lg text-slate-400 hover:text-primary-700 hover:bg-white transition-all items-center justify-center"
              @click.prevent="openUrl('https://github.com/chenfuxu920/invoice-reimbursement')">
             <Github :size="17" />
@@ -187,6 +188,7 @@ import { check, type Update } from '@tauri-apps/plugin-updater'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { toast } from './composables/toast'
 import { useOcrStatus, initOcrStatus } from './composables/ocr'
+import { isAndroid, isDesktop } from './composables/platform'
 import { useInvoiceStore } from './stores/invoice'
 import { useMatchStore } from './stores/match'
 import pkg from '../package.json'
@@ -230,6 +232,9 @@ function isNotPortable(e: unknown) {
 
 // 双路径检查：便携版优先，Err("NOT_PORTABLE") 回退插件路径。成功完成返回 true。
 async function checkForUpdate(silent: boolean): Promise<boolean> {
+  // 移动端没有应用自更新：便携版命令不存在，plugin-updater 也不支持移动端，
+  // 这里直接短路，避免控制台刷「命令未找到」的报错
+  if (!isDesktop) return false
   try {
     const info = await invoke<PortableUpdateInfo>('portable_check_update')
     portableInfo.value = info.has_update ? info : null
@@ -432,6 +437,6 @@ onMounted(() => {
   handleResize()
   useEventListener(window, 'resize', handleResize)
   initOcrStatus()
-  silentCheck()
+  if (isDesktop) silentCheck()
 })
 </script>

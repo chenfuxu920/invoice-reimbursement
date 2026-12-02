@@ -1,5 +1,5 @@
-import { open } from '@tauri-apps/plugin-dialog'
 import { invoke } from '@tauri-apps/api/core'
+import { ACCEPT_WATER_BILLS, pickFiles } from './filePicker'
 
 /// 水单可选格式：银行/第三方支付导出的水单可能是图片也可能是 PDF
 export const WATER_BILL_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'bmp', 'tiff']
@@ -24,14 +24,14 @@ export function fileNameOf(path: string): string {
   return parts[parts.length - 1] || path
 }
 
-/// 打开文件选择器挑选水单文件，用户取消时返回空数组
+/// 打开文件选择器挑选水单文件，用户取消时返回空数组。
+/// 桌面=plugin-dialog、Android=隐藏 file input + 后端字节落盘，返回的都是后端可读的真实路径
 export async function pickWaterBillFiles(): Promise<string[]> {
-  const picked = await open({
+  return pickFiles({
     multiple: true,
     filters: [{ name: '水单文件', extensions: WATER_BILL_EXTENSIONS }],
+    accept: ACCEPT_WATER_BILLS,
   })
-  if (!picked) return []
-  return Array.isArray(picked) ? picked : [picked]
 }
 
 /// 逐个渲染水单预览（图片直接给原图，PDF 渲成每页图片），单个失败不影响其余文件

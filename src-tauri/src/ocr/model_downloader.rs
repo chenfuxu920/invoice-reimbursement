@@ -27,19 +27,54 @@ impl Default for OcrModelConfig {
 }
 
 /// 下载模型的存放目录：app_data_dir/models
-pub fn get_models_dir(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_data_dir().ok().map(|d| d.join("models"))
+/// 模型存放目录的候选列表（按优先级）。
+///
+/// 为什么要给多个候选而不是只用 `app.path().app_data_dir()`：
+/// Android 上该 API 的返回值依赖 Tauri 的路径解析（实测在本项目里拿不到
+/// `/data/data/<pkg>/files`），而模型路径是 OCR 能不能起来的关键，不能赌一个 API。
+/// 这里额外兜底两个已知位置：
+/// - `/data/data/<pkg>/files/models`（应用私有 files 目录，`adb run-as` 可写入，便于验证）
+/// - `/storage/emulated/0/Android/data/<pkg>/files/models`（外部私有目录，普通文件管理器可见）
+///
+/// 注意包名归一化：`tauri.conf.json` 的 identifier 是 `com.invoice-reimbursement.app`
+/// （带连字符），而 Android 的 applicationId 是 `com.invoice_reimbursement.app`（下划线）。
+fn models_dir_candidates(app: &AppHandle) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(d) = app.path().app_data_dir() {
+        out.push(d.join("models"));
+    }
+    #[cfg(target_os = "android")]
+    {
+        let pkg = app.config().identifier.replace('-', "_");
+        out.push(PathBuf::from(format!("/data/data/{}/files/models", pkg)));
+        out.push(PathBuf::from(format!(
+            "/storage/emulated/0/Android/data/{}/files/models",
+            pkg
+        )));
+        out.push(PathBuf::from(format!(
+            "/sdcard/Android/data/{}/files/models",
+            pkg
+        )));
+    }
+    out
 }
 
-/// 查找可用的模型目录：优先用户下载的，其次打包内置的（resource_dir/models）
+pub fn get_models_dir(app: &AppHandle) -> Option<PathBuf> {
+    models_dir_candidates(app).into_iter().next()
+}
+
+/// 查找可用的模型目录，按优先级：
+/// 1. 用户下载的模型（`app_data_dir/models` 及 Android 已知绝对路径，见 [`models_dir_candidates`]）
+/// 2. 打包内置模型（`resource_dir/models`）
 pub fn find_models_dir(app: &AppHandle) -> Option<PathBuf> {
-    // 1. 用户下载的模型
-    if let Some(dir) = get_models_dir(app) {
-        if dir.join(MODEL_FILES[0]).exists() {
+    for dir in models_dir_candidates(app) {
+        let ok = dir.join(MODEL_FILES[0]).exists();
+        eprintln!("[ocr] probe models dir: {} -> exists={}", dir.display(), ok);
+        if ok {
             return Some(dir);
         }
     }
-    // 2. 打包内置模型
+    // 打包内置模型
     let resource = app.path().resource_dir().ok()?;
     let bundled = resource.join("models");
     if bundled.join(MODEL_FILES[0]).exists() {

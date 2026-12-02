@@ -8,6 +8,8 @@ export const useInvoiceStore = defineStore('invoice', () => {
   const loading = ref(false)
   const parseErrors = ref<ParseError[]>([])
 
+  /// 注意：filePath 必须是后端可读的真实路径 ——
+  /// 桌面由 plugin-dialog / 拖拽给出，Android 由 filePicker 物化后给出。
   async function addInvoice(filePath: string, fileType: string): Promise<boolean> {
     loading.value = true
     try {

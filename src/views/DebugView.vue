@@ -147,7 +147,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { open } from '@tauri-apps/plugin-dialog'
+import { pickFile } from '../composables/filePicker'
 import AppButton from '../components/ui/AppButton.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
 
@@ -414,9 +414,10 @@ function nextPage() {
 async function pickPdf() {
   error.value = ''
   try {
-    const picked = await open({
-      multiple: false,
+    // 桌面用 plugin-dialog、Android 用隐藏 file input，两边都直接拿到后端可读的真实路径
+    const picked = await pickFile({
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
+      accept: 'application/pdf',
     })
     if (!picked) return
     filePath.value = picked

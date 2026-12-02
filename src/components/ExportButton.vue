@@ -40,6 +40,8 @@ import AppIcon from './ui/AppIcon.vue'
 import LoadingOverlay from './LoadingOverlay.vue'
 import { toast } from '../composables/toast'
 import { useProfile } from '../composables/profile'
+import { isAndroid } from '../composables/platform'
+import { androidExportDir, baseName, exportWithSaveDialog, publishOutputFile } from '../composables/exportFile'
 import type { MatchResult, Trip } from '../types'
 
 const { profile } = useProfile()
@@ -92,30 +94,45 @@ function invoiceDirFrom(matches: MatchResult[]): string {
   return ''
 }
 
-/// 批量模式：选一个目录，把每个 trip 导出为单独文件。
+/// 批量模式：每趟导出一个单独文件。
+/// 桌面 = 选一个目录后逐趟写入；Android 没有目录选择，改为逐趟写进应用缓存目录再逐个交给系统分享。
 async function exportEachTrip(
-  fn: (trip: Trip, dir: string) => Promise<void>,
+  fn: (trip: Trip, dir: string) => Promise<string>,
   message: string,
 ) {
   if (!props.trips || props.trips.length === 0) return
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const dir = await open({ directory: true })
-  if (typeof dir !== 'string') return
-  loading.value = true
   loadingMessage.value = message
   try {
-    for (const trip of props.trips) {
-      await fn(trip, dir)
+    if (!isAndroid) {
+      // 先让用户选目录：此时不开遮罩，否则会挡住系统对话框
+      const { open } = await import('@tauri-apps/plugin-dialog')
+      const dir = await open({ directory: true })
+      if (typeof dir !== 'string') return
+      loading.value = true
+      for (const trip of props.trips) {
+        await fn(trip, dir)
+      }
+      toast(`已导出 ${props.trips.length} 个文件到：${dir}`, 'success', {
+        label: '打开文件夹',
+        onClick: () => {
+          invoke('open_file_with_system', { filePath: dir }).catch(e => {
+            console.error('打开文件夹失败:', e)
+            toast('打开文件夹失败: ' + e, 'error')
+          })
+        },
+      })
+      return
     }
-    toast(`已导出 ${props.trips.length} 个文件到：${dir}`, 'success', {
-      label: '打开文件夹',
-      onClick: () => {
-        invoke('open_file_with_system', { filePath: dir }).catch(e => {
-          console.error('打开文件夹失败:', e)
-          toast('打开文件夹失败: ' + e, 'error')
-        })
-      },
-    })
+    const dir = await androidExportDir()
+    loading.value = true
+    let done = 0
+    for (const trip of props.trips) {
+      const out = await fn(trip, dir)
+      // 逐个交给系统：一次弹一个分享/保存面板，用户按顺序处理
+      await publishOutputFile(out, baseName(out))
+      done++
+    }
+    toast(`已导出 ${done} 个文件，请在系统面板中逐个保存`, 'success')
   } catch (e) {
     console.error('生成失败:', e)
     toast('生成失败: ' + e, 'error')
@@ -140,35 +157,34 @@ function formArgs(trip: Trip) {
 async function exportFormHtml() {
   if (props.trips?.length) {
     await exportEachTrip(async (trip, dir) => {
-      await invoke('generate_reimbursement_html', {
-        ...formArgs(trip),
-        outputPath: `${dir}/${tripFileName('报销单', 'html', trip)}`,
-      })
+      const outputPath = `${dir}/${tripFileName('报销单', 'html', trip)}`
+      await invoke('generate_reimbursement_html', { ...formArgs(trip), outputPath })
+      return outputPath
     }, '正在生成报销单...')
     return
   }
   loading.value = true
   loadingMessage.value = '正在生成报销单...'
   try {
-    const { save } = await import('@tauri-apps/plugin-dialog')
-    const outputPath = await save({
-      defaultPath: defaultFileName('报销单', 'html'),
-      filters: [{ name: 'HTML', extensions: ['html'] }]
+    const outcome = await exportWithSaveDialog({
+      fileName: defaultFileName('报销单', 'html'),
+      filters: [{ name: 'HTML', extensions: ['html'] }],
+      run: async (outputPath) => {
+        await invoke('generate_reimbursement_html', {
+          matchResults: props.matchResults,
+          name: props.formInfo.name,
+          department: props.formInfo.department,
+          destination: props.formInfo.destination,
+          travelStart: props.formInfo.travelStart,
+          travelEnd: props.formInfo.travelEnd,
+          companions: props.formInfo.companions,
+          hotelLevel: props.formInfo.hotelLevel,
+          outputPath
+        })
+      },
     })
-    if (!outputPath) return
-
-    await invoke('generate_reimbursement_html', {
-      matchResults: props.matchResults,
-      name: props.formInfo.name,
-      department: props.formInfo.department,
-      destination: props.formInfo.destination,
-      travelStart: props.formInfo.travelStart,
-      travelEnd: props.formInfo.travelEnd,
-      companions: props.formInfo.companions,
-      hotelLevel: props.formInfo.hotelLevel,
-      outputPath
-    })
-    toast('报销单 HTML 已生成！', 'success')
+    if (outcome === 'cancelled') return
+    toast(outcome === 'shared' ? '报销单 HTML 已生成，已保存到应用导出目录' : '报销单 HTML 已生成！', 'success')
   } catch (e) {
     console.error('生成失败:', e)
     toast('生成失败: ' + e, 'error')
@@ -180,33 +196,34 @@ async function exportFormHtml() {
 async function exportComparisonImagePdf() {
   if (props.trips?.length) {
     await exportEachTrip(async (trip, dir) => {
+      const outputPath = `${dir}/${tripFileName('对照表含图片', 'pdf', trip)}`
       await invoke('generate_comparison_image_pdf', {
         matchResults: trip.matches,
         invoiceDir: invoiceDirFrom(trip.matches),
-        outputPath: `${dir}/${tripFileName('对照表含图片', 'pdf', trip)}`,
+        outputPath,
         destination: trip.destination || null,
       })
+      return outputPath
     }, '正在生成对照单...')
     return
   }
   loading.value = true
   loadingMessage.value = '正在生成对照单...'
   try {
-    const invoiceDir = invoiceDirFrom(props.matchResults)
-    const { save } = await import('@tauri-apps/plugin-dialog')
-    const outputPath = await save({
-      defaultPath: defaultFileName('对照表含图片', 'pdf'),
-      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+    const outcome = await exportWithSaveDialog({
+      fileName: defaultFileName('对照表含图片', 'pdf'),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+      run: async (outputPath) => {
+        await invoke('generate_comparison_image_pdf', {
+          matchResults: props.matchResults,
+          invoiceDir: invoiceDirFrom(props.matchResults),
+          outputPath,
+          destination: props.formInfo.destination || null,
+        })
+      },
     })
-    if (!outputPath) return
-
-    await invoke('generate_comparison_image_pdf', {
-      matchResults: props.matchResults,
-      invoiceDir,
-      outputPath,
-      destination: props.formInfo.destination || null,
-    })
-    toast('对照 PDF（含发票图片）已生成！', 'success')
+    if (outcome === 'cancelled') return
+    toast(outcome === 'shared' ? '对照 PDF 已生成，已保存到应用导出目录' : '对照 PDF（含发票图片）已生成！', 'success')
   } catch (e) {
     console.error('生成失败:', e)
     toast('生成失败: ' + e, 'error')
@@ -218,35 +235,34 @@ async function exportComparisonImagePdf() {
 async function exportFormXlsx() {
   if (props.trips?.length) {
     await exportEachTrip(async (trip, dir) => {
-      await invoke('generate_reimbursement_xlsx', {
-        ...formArgs(trip),
-        outputPath: `${dir}/${tripFileName('报销单', 'xlsx', trip)}`,
-      })
+      const outputPath = `${dir}/${tripFileName('报销单', 'xlsx', trip)}`
+      await invoke('generate_reimbursement_xlsx', { ...formArgs(trip), outputPath })
+      return outputPath
     }, '正在生成 Excel 报销单...')
     return
   }
   loading.value = true
   loadingMessage.value = '正在生成 Excel 报销单...'
   try {
-    const { save } = await import('@tauri-apps/plugin-dialog')
-    const outputPath = await save({
-      defaultPath: defaultFileName('报销单', 'xlsx'),
-      filters: [{ name: 'Excel', extensions: ['xlsx'] }]
+    const outcome = await exportWithSaveDialog({
+      fileName: defaultFileName('报销单', 'xlsx'),
+      filters: [{ name: 'Excel', extensions: ['xlsx'] }],
+      run: async (outputPath) => {
+        await invoke('generate_reimbursement_xlsx', {
+          matchResults: props.matchResults,
+          name: props.formInfo.name,
+          department: props.formInfo.department,
+          destination: props.formInfo.destination,
+          travelStart: props.formInfo.travelStart,
+          travelEnd: props.formInfo.travelEnd,
+          companions: props.formInfo.companions,
+          hotelLevel: props.formInfo.hotelLevel,
+          outputPath
+        })
+      },
     })
-    if (!outputPath) return
-
-    await invoke('generate_reimbursement_xlsx', {
-      matchResults: props.matchResults,
-      name: props.formInfo.name,
-      department: props.formInfo.department,
-      destination: props.formInfo.destination,
-      travelStart: props.formInfo.travelStart,
-      travelEnd: props.formInfo.travelEnd,
-      companions: props.formInfo.companions,
-      hotelLevel: props.formInfo.hotelLevel,
-      outputPath
-    })
-    toast('报销单 Excel 已生成！', 'success')
+    if (outcome === 'cancelled') return
+    toast(outcome === 'shared' ? '报销单 Excel 已生成，已保存到应用导出目录' : '报销单 Excel 已生成！', 'success')
   } catch (e) {
     console.error('生成失败:', e)
     toast('生成失败: ' + e, 'error')
@@ -258,28 +274,30 @@ async function exportFormXlsx() {
 async function exportComparisonXlsx() {
   if (props.trips?.length) {
     await exportEachTrip(async (trip, dir) => {
+      const outputPath = `${dir}/${tripFileName('信息对照单', 'xlsx', trip)}`
       await invoke('generate_comparison_xlsx', {
         matchResults: trip.matches,
-        outputPath: `${dir}/${tripFileName('信息对照单', 'xlsx', trip)}`,
+        outputPath,
       })
+      return outputPath
     }, '正在生成完整信息对照单...')
     return
   }
   loading.value = true
   loadingMessage.value = '正在生成完整信息对照单...'
   try {
-    const { save } = await import('@tauri-apps/plugin-dialog')
-    const outputPath = await save({
-      defaultPath: defaultFileName('信息对照单', 'xlsx'),
-      filters: [{ name: 'Excel', extensions: ['xlsx'] }]
+    const outcome = await exportWithSaveDialog({
+      fileName: defaultFileName('信息对照单', 'xlsx'),
+      filters: [{ name: 'Excel', extensions: ['xlsx'] }],
+      run: async (outputPath) => {
+        await invoke('generate_comparison_xlsx', {
+          matchResults: props.matchResults,
+          outputPath
+        })
+      },
     })
-    if (!outputPath) return
-
-    await invoke('generate_comparison_xlsx', {
-      matchResults: props.matchResults,
-      outputPath
-    })
-    toast('完整信息对照单已生成！', 'success')
+    if (outcome === 'cancelled') return
+    toast(outcome === 'shared' ? '完整信息对照单已生成，已保存到应用导出目录' : '完整信息对照单已生成！', 'success')
   } catch (e) {
     console.error('生成失败:', e)
     toast('生成失败: ' + e, 'error')
