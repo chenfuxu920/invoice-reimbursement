@@ -3,7 +3,10 @@ use std::error::Error;
 use std::path::Path;
 
 use lopdf::{Object, ObjectId, Stream};
-use medpdf::{create_blank_page, insert_content_stream};
+// 本地等价实现（原 medpdf::create_blank_page / insert_content_stream）。
+// 换掉 medpdf 是因为它的 font-kit 传递依赖会拉 fontconfig/freetype，Android 目标无法交叉编译；
+// 这两个函数本身与字体无关，行为逐行对齐上游。见 pdf/medpdf_compat.rs 文件头说明。
+use super::medpdf_compat::{create_blank_page, insert_content_stream};
 
 use super::cjk_font;
 use crate::models::hotel_standard::get_hotel_nightly_rate_std;

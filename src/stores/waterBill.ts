@@ -6,6 +6,8 @@ import type { Invoice } from '../types'
 import type { WaterBill } from '../types/water-bill'
 import { groupOf, isAutoBindable } from '../types/water-bill'
 import { WATER_BILL_EXTENSIONS } from '../composables/useWaterBill'
+import { isAndroid } from '../composables/platform'
+import { ACCEPT_WATER_BILLS, pickFiles as pickNativeFiles } from '../composables/filePicker'
 
 /// 进度事件载荷（Rust 侧 emit 的 water-bill-progress）
 export interface WaterBillProgress {
@@ -43,9 +45,10 @@ export const useWaterBillStore = defineStore('waterBill', () => {
     progress.value = p
   }
 
-  /// 打开文件选择器挑水单；传 folder=true 时选目录并递归收集
+  /// 打开文件选择器挑水单；传 folder=true 时选目录并递归收集。
+  /// Android 不支持文件夹选择，folder 退化为「多选文件」——用户把该文件夹里的水单全选上即可
   async function pickFiles(folder = false): Promise<string[]> {
-    if (folder) {
+    if (folder && !isAndroid) {
       const dir = await open({ directory: true, multiple: false, title: '选择水单所在文件夹' })
       if (!dir || Array.isArray(dir)) return []
       const files: string[] = await invoke('collect_files', {
@@ -54,13 +57,13 @@ export const useWaterBillStore = defineStore('waterBill', () => {
       })
       return files
     }
-    const picked = await open({
-      multiple: true,
+    // 桌面=plugin-dialog、Android=隐藏 file input + 后端字节落盘；两边返回的都是真实路径
+    return pickNativeFiles({
       title: '选择水单文件',
+      multiple: true,
       filters: [{ name: '水单文件', extensions: [...WATER_BILL_EXTENSIONS] }],
+      accept: ACCEPT_WATER_BILLS,
     })
-    if (!picked) return []
-    return Array.isArray(picked) ? picked : [picked]
   }
 
   /// 识别一批水单文件并并入水单池（同名同路径的会被替换，避免重复识别）

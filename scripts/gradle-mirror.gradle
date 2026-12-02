@@ -1,0 +1,45 @@
+// Gradle 仓库镜像（国内网络）
+//
+// 为什么需要：Tauri 生成的 Android 工程默认从 dl.google.com / maven.google.com 拉
+// Android Gradle Plugin 与 androidx 依赖。国内直连这两个域名非常不稳定，实测会卡在
+// 成百上千个 CloseWait 的 TCP 连接上重试，构建十分钟没有任何进展（且 daemon CPU 为 0）。
+//
+// 用法（不污染全局 ~/.gradle/init.gradle）：
+//   gradlew --init-script <repo>/scripts/gradle-mirror.gradle <tasks>
+// scripts/android-apk.ps1 已默认带上。
+//
+// 阿里云镜像仓库对照：
+//   google         -> maven.google.com（AGP、androidx）
+//   public         -> maven central + jcenter
+//   gradle-plugin  -> plugins.gradle.org（Kotlin 插件等）
+
+def aliMirrors = [
+    'https://maven.aliyun.com/repository/google',
+    'https://maven.aliyun.com/repository/public',
+    'https://maven.aliyun.com/repository/gradle-plugin',
+]
+
+// 插件解析（plugins {} 块）走 pluginManagement
+settingsEvaluated { settings ->
+    settings.pluginManagement {
+        repositories {
+            aliMirrors.each { entry -> maven { url entry } }
+            // 兜底：镜像里没有的版本仍回原始仓库
+            gradlePluginPortal()
+            google()
+            mavenCentral()
+        }
+    }
+}
+
+// 依赖解析
+allprojects { project ->
+    buildscript {
+        repositories {
+            aliMirrors.each { entry -> maven { url entry } }
+        }
+    }
+    repositories {
+        aliMirrors.each { entry -> maven { url entry } }
+    }
+}

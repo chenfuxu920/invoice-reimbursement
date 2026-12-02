@@ -1,5 +1,6 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { isMobile } from './platform'
 
 export const INVOICE_EXT = ['pdf', 'jpg', 'jpeg', 'png']
 export const BILL_EXT = ['xlsx', 'xls', 'csv']
@@ -21,6 +22,9 @@ export function useDropZone(onDrop: (invoices: string[], bills: string[]) => voi
   let unlisten: (() => void) | null = null
 
   onMounted(async () => {
+    // 移动端 WebView 没有拖放：跳过注册，避免拿到不支持的事件而在控制台报错。
+    // 组件侧照旧保留点击选择入口，拖拽状态永远是 false。
+    if (isMobile) return
     unlisten = await getCurrentWebview().onDragDropEvent((event) => {
       if (event.payload.type === 'drop' && event.payload.paths.length > 0) {
         isDragging.value = false
