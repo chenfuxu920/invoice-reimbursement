@@ -129,6 +129,16 @@ if (-not (Test-Path $soSrc)) { throw "找不到 .so：$soSrc" }
 
 # ── 3. 把 .so 放进 jniLibs（硬链接优先，失败则复制） ──
 Write-Host "[3/4] 放置 .so 到 jniLibs/$abi …" -ForegroundColor Green
+# 先清掉其它 ABI 的残留。切换 Target 构建（比如 x86_64 → aarch64）时，上一次的目录
+# 还留在 jniLibs 下，而 universal flavor 的 abiFilters 含全部 ABI，于是旧 ABI 的 .so
+# 会被一起打进 APK —— 实测让 arm64 包白白多出 20 MB。
+$jniRoot = Join-Path $androidDir "app\src\main\jniLibs"
+if (Test-Path $jniRoot) {
+    Get-ChildItem -Directory $jniRoot | Where-Object { $_.Name -ne $abi } | ForEach-Object {
+        Remove-Item -Recurse -Force $_.FullName
+        Write-Host "      已清理其它 ABI 残留: $($_.Name)" -ForegroundColor DarkGray
+    }
+}
 $jniDir = Join-Path $androidDir "app\src\main\jniLibs\$abi"
 New-Item -ItemType Directory -Path $jniDir -Force | Out-Null
 $soDst = Join-Path $jniDir $soName
