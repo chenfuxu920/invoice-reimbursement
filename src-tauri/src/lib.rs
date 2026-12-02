@@ -823,12 +823,23 @@ async fn open_file_with_system(file_path: String) -> Result<(), String> {
             .spawn()
             .map_err(|e| format!("无法打开文件: {}", e))?;
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "android")]
     {
-        // 移动端没有「用系统默认程序打开本地文件」的通用能力：
-        // tauri-plugin-opener 的 Android 实现只处理 URL，不处理本地文件路径。
-        // 移动端由前端走分享 / 应用内预览路径（见 platform/mod.rs 导出说明）。
-        Err("移动端暂不支持直接打开本地文件，请使用导出/分享".to_string())
+        // Android 没有「用系统默认程序打开本地文件」的通用能力，正确做法是
+        // ACTION_VIEW + FileProvider 生成的 content:// URI：
+        // ShareBridge.openFile 会先把 app 私有目录里的文件复制到 cacheDir/open-view，
+        // 再用系统拉起 PDF 阅读器 / 图片查看器；没有可处理的应用时退化成分享面板。
+        // 不能用 tauri-plugin-opener：它的 Android 实现只处理 URL，不处理本地文件路径。
+        crate::platform::open_local_file(&file_path)
+    }
+    #[cfg(not(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    )))]
+    {
+        Err("当前平台暂不支持用系统程序打开本地文件".to_string())
     }
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {

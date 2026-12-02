@@ -1,16 +1,21 @@
-//! Android 导出分享的 JNI 桥（与 `src-tauri/android/ShareBridge.kt` 配对）。
+//! Android 本地文件交出桥（与 `src-tauri/android/ShareBridge.kt` 配对）：
+//! 导出分享（`ACTION_SEND`）与「用系统打开」（`ACTION_VIEW`）。
 //!
 //! ## 为什么是这个形态
 //!
-//! Android 上把文件「给用户」唯一正规的做法是 `ACTION_SEND` + `FileProvider` 生成的
-//! `content://` URI，而这两者都必须在 Java 层调用。Tauri 2 没有把 Activity / JNIEnv
-//! 暴露给业务 Rust 代码（`run_on_android_context` 是 runtime/plugin 内部 API），
-//! wry 也没实现 Web Share / 下载监听。所以用「Kotlin 主动交给 Rust」的单向注册：
+//! Android 上把文件「给用户」唯一正规的做法是 `ACTION_SEND` / `ACTION_VIEW` +
+//! `FileProvider` 生成的 `content://` URI，而这些都必须在 Java 层调用。Tauri 2 没有把
+//! Activity / JNIEnv 暴露给业务 Rust 代码（`run_on_android_context` 是 runtime/plugin
+//! 内部 API），wry 也没实现 Web Share / 下载监听。所以用「Kotlin 主动交给 Rust」的单向注册：
 //!
 //! 1. `MainActivity.onCreate` → `ShareBridge.init(this)`
 //! 2. Kotlin 调 `nativeSetActivity(activity)`（本文件下面的 `#[no_mangle]` 函数）
 //!    → Rust 保存 `JavaVM` + Activity 的全局引用（`OnceLock` 静态）
 //! 3. Rust 命令 `publish_output_file` → 反调 `ShareBridge.shareFile(path, mime, title)`
+//! 4. Rust 命令 `open_file_with_system` → 反调 `ShareBridge.openFile(path, mime)`
+//!
+//! 两个动作共用同一份注册（同一个类、同一个 Activity），所以 `open_file` 不需要额外的
+//! `init` / proguard keep / MainActivity 改动。
 //!
 //! 选这条而不是自己实现 `JNI_OnLoad`：本项目的 cdylib 里没有其他人定义 `JNI_OnLoad`，
 //! 但 `JNI_OnLoad` 里也拿不到 Activity（那时 Activity 还没创建），仍要反射
@@ -107,7 +112,10 @@ fn clear_pending_exception(env: &mut JNIEnv) {
 /// `ShareBridge.shareFile(String, String, String) -> String`
 const SHARE_SIG: &str = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
 
-/// 导出文件的 MIME（决定分享面板里显示给哪些应用）
+/// `ShareBridge.openFile(String, String) -> String`
+const OPEN_SIG: &str = "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
+
+/// 导出 / 打开文件的 MIME（决定分享面板和 `ACTION_VIEW` 的候选应用）
 fn mime_for(path: &str) -> &'static str {
     let ext = std::path::Path::new(path)
         .extension()
@@ -186,6 +194,71 @@ pub fn share_file(path: &str, title: &str) -> Result<(), String> {
         Err(e) => {
             clear_pending_exception(&mut env);
             return Err(format!("shareFile 返回值不是对象: {e}"));
+        }
+    };
+    if obj.is_null() {
+        Ok(())
+    } else {
+        let jstr = JString::from(obj);
+        let msg: String = env
+            .get_string(&jstr)
+            .map_err(|e| format!("读取错误信息失败: {e}"))?
+            .into();
+        Err(msg)
+    }
+}
+
+/// 用系统里已安装的应用打开本地文件（发票详情页的「用系统打开」）。
+///
+/// 文件落在应用私有目录（`/data/data/<pkg>/library/blobs/...`）时，Kotlin 侧会先复制一份
+/// 到 `cacheDir/open-view`——因为 FileProvider 只覆盖 `file_paths.xml` 声明的
+/// `external-path` 与 `cache-path`。详见 `ShareBridge.kt` 的 `openFile`。
+pub fn open_file(path: &str) -> Result<(), String> {
+    let bridge = BRIDGE
+        .get()
+        .ok_or("打开桥尚未就绪（Activity 未注册），请稍后重试")?;
+
+    let mut env = bridge
+        .vm
+        .attach_current_thread()
+        .map_err(|e| format!("attach_current_thread 失败: {e}"))?;
+
+    // 与 share_file 相同：用注册时缓存的类，不能用 FindClass（native 线程上是系统 ClassLoader）
+    let class = JClass::from(unsafe { JObject::from_raw(bridge.share_class.as_obj().as_raw()) });
+
+    if let Err(e) = env.get_static_method_id(&class, "openFile", OPEN_SIG) {
+        clear_pending_exception(&mut env);
+        return Err(format!(
+            "找不到 ShareBridge.openFile（是否被 R8 裁剪？检查 @Keep / proguard keep 规则）: {e}"
+        ));
+    }
+
+    let mime = mime_for(path);
+    let j_path = env
+        .new_string(path)
+        .map_err(|e| format!("new_string(path) 失败: {e}"))?;
+    let j_mime = env
+        .new_string(mime)
+        .map_err(|e| format!("new_string(mime) 失败: {e}"))?;
+
+    let ret = match env.call_static_method(
+        &class,
+        "openFile",
+        OPEN_SIG,
+        &[JValue::Object(&j_path), JValue::Object(&j_mime)],
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            clear_pending_exception(&mut env);
+            return Err(format!("调用 ShareBridge.openFile 失败: {e}"));
+        }
+    };
+
+    let obj = match ret.l() {
+        Ok(o) => o,
+        Err(e) => {
+            clear_pending_exception(&mut env);
+            return Err(format!("openFile 返回值不是对象: {e}"));
         }
     };
     if obj.is_null() {

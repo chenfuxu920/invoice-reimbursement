@@ -148,6 +148,25 @@ pub fn publish_output_file(
     }
 }
 
+/// 用系统里已安装的应用打开一个本地文件（发票详情页的「用系统打开」）。
+///
+/// - **Android**：`ACTION_VIEW` + `FileProvider` 生成的 `content://` URI，系统拉起能处理
+///   该 MIME 的应用（PDF 阅读器 / 图片查看器）；没有可处理的应用时退化成分享面板。
+///   文件在应用私有目录时会先复制到 `cacheDir/open-view`，原因见 `android_share.rs`。
+/// - **桌面**：直接在 `lib.rs` 的 `open_file_with_system` 里 `cmd /c start` / `open` /
+///   `xdg-open`，不会调用到这里。
+pub fn open_local_file(path: &str) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        android_share::open_file(path)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = path;
+        Err("桌面端走 lib.rs 的 open_file_with_system（cmd /c start 等）".into())
+    }
+}
+
 /// 清理文件名里对文件系统不友好的字符，并兜底一个默认名。
 ///
 /// Android 的 `content://` URI 常常拿不到像样的文件名（甚至是 `image%3A1000000033`），
