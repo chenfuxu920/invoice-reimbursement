@@ -3,9 +3,7 @@ use invoice_reimbursement_lib::matching::batch::batch_match;
 use invoice_reimbursement_lib::ocr::OcrEngine;
 use invoice_reimbursement_lib::parser::alipay_parser;
 use invoice_reimbursement_lib::parser::wechat_parser;
-use invoice_reimbursement_lib::pdf::comparison_generator::generate_comparison_pdf;
 use invoice_reimbursement_lib::pdf::form_builder::build_reimbursement_form;
-use invoice_reimbursement_lib::pdf::form_generator::generate_reimbursement_pdf;
 use invoice_reimbursement_lib::pdf::form_html_generator::generate_reimbursement_html_string;
 use invoice_reimbursement_lib::pdf::invoice_pipeline::{parse_all_from_dir, ExtractionConfig};
 use std::path::Path;
@@ -108,29 +106,10 @@ fn e2e_full_pipeline_from_real_files() {
         "其他人员",
     );
 
-    // 6. 生成 HTML / PDF
+    // 6. 生成 HTML 报销单
     let html = generate_reimbursement_html_string(&form);
     let html_path = "../data/报销单_E2E真实数据.html";
     std::fs::write(html_path, &html).expect("Failed to write HTML");
-
-    let pdf_path = "../data/报销单_E2E真实数据.pdf";
-    let _ = generate_reimbursement_pdf(&form, pdf_path);
-
-    let comparison_path = "../data/对照表_E2E真实数据.pdf";
-    let _ = generate_comparison_pdf(
-        &match_result.matched,
-        &match_result
-            .unmatched_invoices
-            .iter()
-            .map(|i| i.id.clone())
-            .collect::<Vec<_>>(),
-        &match_result
-            .unmatched_payments
-            .iter()
-            .map(|p| p.id.clone())
-            .collect::<Vec<_>>(),
-        comparison_path,
-    );
 
     // 7. 验证结构完整性（计算逻辑由 form_builder 单元测试覆盖）
     assert!(!invoices.is_empty(), "至少应解析出一张发票");

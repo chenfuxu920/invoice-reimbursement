@@ -63,6 +63,33 @@ export interface LibraryExportResult {
   shared: boolean
 }
 
+/**
+ * 行程素材打包的一个条目（对应 Rust `MaterialEntry`）。
+ *
+ * `path` 是已知绝对路径，可能已经失效（Android 缓存中转、用户挪动过文件）；
+ * 失效时后端会按 `name` 在文件库里找回本体，所以两者都要给。
+ */
+export interface MaterialEntry {
+  /** 已知绝对路径，可为空（只有文件名的场景：行程单） */
+  path?: string
+  /** 文件名：zip 内条目名，也是按名回查文件库的依据 */
+  name: string
+  /** zip 内子目录：发票 / 行程单 / 水单 / 账单 */
+  folder: string
+}
+
+/** `export_trip_materials` 的返回（对应 Rust `TripMaterialsExportResult`） */
+export interface TripMaterialsExportResult {
+  /** zip 绝对路径 */
+  path: string
+  /** 实际打包的文件数 */
+  count: number
+  /** 没找到原件的条目（中文说明），空数组表示全部打包成功 */
+  missing: string[]
+  /** Android 是否已弹分享面板；桌面为 false，path 就是用户选的位置 */
+  shared: boolean
+}
+
 /** 来源的中文标签（UI 展示用） */
 export const SOURCE_LABELS: Record<LibraryFileSource, string> = {
   share: '分享',

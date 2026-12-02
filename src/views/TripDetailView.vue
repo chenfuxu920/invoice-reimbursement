@@ -1,13 +1,28 @@
 <template>
   <div class="max-w-4xl mx-auto px-4 sm:px-5 py-6 pb-10">
-    <!-- 返回 + 面包屑 -->
-    <div class="flex items-center gap-2 mb-5 animate-fade-in-up">
-      <button @click="$router.push('/')"
-              class="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-primary-700 transition-colors">
-        <ArrowLeft :size="15" /> 行程档案
-      </button>
-      <span class="text-slate-300">/</span>
-      <span class="text-sm text-slate-700 font-medium truncate">{{ trip?.destination || '未设置目的地' }}</span>
+    <!-- 返回 + 面包屑 + 打包原始素材 -->
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-5 animate-fade-in-up">
+      <div class="flex items-center gap-2 min-w-0">
+        <button @click="$router.push('/')"
+                class="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-primary-700 transition-colors">
+          <ArrowLeft :size="15" /> 行程档案
+        </button>
+        <span class="text-slate-300">/</span>
+        <span class="text-sm text-slate-700 font-medium truncate">{{ trip?.destination || '未设置目的地' }}</span>
+      </div>
+      <!-- 手机上这本档案的票据是一条条分享进来的，这里把原件重新归拢成一个 zip -->
+      <AppButton v-if="trip"
+                 size="sm"
+                 class="shrink-0"
+                 :loading="exportingMaterials"
+                 :disabled="!canExportMaterials"
+                 :title="canExportMaterials
+                   ? '把本趟的发票原件、行程单、水单和账单打包成 zip'
+                   : '这趟行程还没有可打包的原始素材'"
+                 @click="handleExportMaterials">
+        <AppIcon v-if="!exportingMaterials" name="package" :size="14" />
+        {{ exportingMaterials ? '打包中…' : '打包原始素材' }}
+      </AppButton>
     </div>
 
     <!-- 行程不存在（可能尚未分趟或已被清空） -->
@@ -105,28 +120,88 @@
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowLeft, Link2 } from 'lucide-vue-next'
+import { invoke } from '@tauri-apps/api/core'
 import { useInvoiceStore } from '../stores/invoice'
 import { usePaymentStore } from '../stores/payment'
 import { useMatchStore } from '../stores/match'
+import { useLibraryStore } from '../stores/library'
 import TripCard from '../components/TripCard.vue'
 import MatchCard from '../components/MatchCard.vue'
 import AppButton from '../components/ui/AppButton.vue'
+import AppIcon from '../components/ui/AppIcon.vue'
 import AppEmpty from '../components/ui/AppEmpty.vue'
 import ConfirmDialog from '../components/ui/ConfirmDialog.vue'
 import MatchAdjustDialog from '../components/MatchAdjustDialog.vue'
 import InvoiceDetailModal from '../components/InvoiceDetailModal.vue'
 import PaymentDetailModal from '../components/PaymentDetailModal.vue'
 import { toast } from '../composables/toast'
+import {
+  baseName,
+  collectTripMaterials,
+  exportTripMaterials,
+} from '../composables/tripMaterials'
 import type { Invoice, MatchResult, PaymentRecord, InvoiceCategory, ItineraryPaymentPair } from '../types'
 
 const route = useRoute()
 const invoiceStore = useInvoiceStore()
 const paymentStore = usePaymentStore()
 const matchStore = useMatchStore()
+const library = useLibraryStore()
 
 const trip = computed(() => matchStore.trips.find(t => t.id === route.params.id) ?? null)
 const tripIndex = computed(() => matchStore.trips.findIndex(t => t.id === route.params.id) + 1)
 const otherTrips = computed(() => matchStore.trips.filter(t => t.id !== route.params.id))
+
+// ── 打包原始素材 ──
+// 手机上票据是一条条分享进来的，落进文件库后就没了「属于哪趟」的视角。
+// 这里把本趟的发票原件 / 行程单 / 水单 + 文件库里的账单归拢成一个 zip：
+// 桌面先另存为，Android 落到导出目录后弹系统分享面板。
+const exportingMaterials = ref(false)
+
+/// 有可打包的东西才让点（没有票据也没有账单时禁用，避免点了弹空提示）
+const canExportMaterials = computed(() =>
+  trip.value ? collectTripMaterials(trip.value, library.files).length > 0 : false,
+)
+
+async function handleExportMaterials() {
+  const current = trip.value
+  if (!current || exportingMaterials.value) return
+  exportingMaterials.value = true
+  try {
+    const outcome = await exportTripMaterials(current, library.files)
+    if (outcome.cancelled) return
+    if (outcome.empty || !outcome.result) {
+      toast('这趟行程还没有可打包的原始素材', 'info')
+      return
+    }
+    const { count, missing, path, shared } = outcome.result
+    if (shared) {
+      toast(`已打包 ${count} 个原始素材，请在系统面板里选择保存位置`, 'success')
+    } else {
+      toast(`已打包 ${count} 个原始素材：${baseName(path)}`, 'success', {
+        label: '打开文件夹',
+        onClick: () => {
+          const dir = path.replace(/[\\/][^\\/]+$/, '')
+          invoke('open_file_with_system', { filePath: dir }).catch(e => {
+            console.error('打开文件夹失败:', e)
+            toast('打开文件夹失败: ' + e, 'error')
+          })
+        },
+      })
+    }
+    if (missing.length > 0) {
+      toast(
+        `${missing.length} 个原件已不在文件库，未打包：${missing.slice(0, 3).join('、')}${missing.length > 3 ? ' 等' : ''}`,
+        'error',
+      )
+    }
+  } catch (e) {
+    console.error('[trip] 打包原始素材失败:', e)
+    toast('打包失败: ' + e, 'error')
+  } finally {
+    exportingMaterials.value = false
+  }
+}
 
 // ── 归趟与表单 ──
 function handleMove(invoiceId: string, targetTripId: string | null) {

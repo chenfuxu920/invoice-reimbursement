@@ -1,28 +1,4 @@
 use crate::models::reimbursement::ReimbursementForm;
-use std::error::Error;
-
-/// 生成完整的报销单 HTML 文件（含 DOCTYPE / html / head / body）
-pub fn generate_reimbursement_html(
-    form: &ReimbursementForm,
-    output_path: &str,
-) -> Result<(), Box<dyn Error>> {
-    let table = build_table_html(form);
-    let html = format!(
-        r##"<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="UTF-8">
-<title>差旅费报销单</title>
-</head>
-<body>
-{table}
-</body>
-</html>"##,
-        table = table
-    );
-    std::fs::write(output_path, html)?;
-    Ok(())
-}
 
 /// 生成仅包含 <style> + <table> 的 HTML 片段（供前端内联预览）
 pub fn generate_reimbursement_html_string(form: &ReimbursementForm) -> String {

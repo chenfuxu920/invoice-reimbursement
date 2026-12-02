@@ -428,7 +428,7 @@ struct ReimbursementForm {
 | `ocr-rs` 2.2.2 | PaddleOCR v5 MNN 推理 |
 | `pdfplumber`（fork `main`） | PDF 文字/表格/坐标提取 |
 | `zpdf` 0.11（fork patch） | PDF 渲染为图片 |
-| `medpdf` / `lopdf` / `genpdf` | PDF 生成/解析 |
+| `lopdf` / `medpdf-compat` | PDF 生成/解析 |
 | `allsorts` / `ttf-parser` | CJK 字体子集化与宽度 |
 | `calamine` / `rust_xlsxwriter` | XLSX 读取/写入 |
 | `encoding_rs` | 支付宝 CSV GBK 解码 |

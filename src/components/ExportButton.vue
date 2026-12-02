@@ -1,13 +1,6 @@
 <template>
   <div class="flex items-center gap-1.5">
     <LoadingOverlay :visible="loading" :message="loadingMessage" />
-    <AppButton v-if="showLabels" variant="secondary" size="sm" :disabled="disabled || loading" @click="exportFormHtml">
-      <AppIcon name="doc" :size="14" />
-      报销单 HTML
-    </AppButton>
-    <AppButton v-else size="icon" title="生成报销单 HTML" aria-label="生成报销单 HTML" :disabled="disabled || loading" @click="exportFormHtml">
-      <AppIcon name="doc" :size="16" />
-    </AppButton>
     <AppButton v-if="showLabels" variant="secondary" size="sm" :disabled="disabled || loading" @click="exportComparisonImagePdf">
       <AppIcon name="image" :size="14" />
       对照 PDF
@@ -21,13 +14,6 @@
     </AppButton>
     <AppButton v-else size="icon" title="生成报销单 Excel" aria-label="生成报销单 Excel" :disabled="disabled || loading" @click="exportFormXlsx">
       <AppIcon name="table" :size="16" />
-    </AppButton>
-    <AppButton v-if="showLabels" variant="secondary" size="sm" :disabled="disabled || loading" @click="exportComparisonXlsx">
-      <AppIcon name="clipboard" :size="14" />
-      信息对照单
-    </AppButton>
-    <AppButton v-else size="icon" title="生成完整信息对照单" aria-label="生成完整信息对照单" :disabled="disabled || loading" @click="exportComparisonXlsx">
-      <AppIcon name="clipboard" :size="16" />
     </AppButton>
   </div>
 </template>
@@ -68,7 +54,7 @@ const props = defineProps<{
 const loading = ref(false)
 const loadingMessage = ref('')
 
-// 默认文件名：区分出差地与出差时间，如 报销单_上海_20260520-20260522.html
+// 默认文件名：区分出差地与出差时间，如 报销单_上海_20260520-20260522.xlsx
 function defaultFileName(prefix: string, ext: string): string {
   const dest = props.formInfo.destination || '未设置'
   const start = (props.formInfo.travelStart || '').replace(/-/g, '')
@@ -154,45 +140,6 @@ function formArgs(trip: Trip) {
   }
 }
 
-async function exportFormHtml() {
-  if (props.trips?.length) {
-    await exportEachTrip(async (trip, dir) => {
-      const outputPath = `${dir}/${tripFileName('报销单', 'html', trip)}`
-      await invoke('generate_reimbursement_html', { ...formArgs(trip), outputPath })
-      return outputPath
-    }, '正在生成报销单...')
-    return
-  }
-  loading.value = true
-  loadingMessage.value = '正在生成报销单...'
-  try {
-    const outcome = await exportWithSaveDialog({
-      fileName: defaultFileName('报销单', 'html'),
-      filters: [{ name: 'HTML', extensions: ['html'] }],
-      run: async (outputPath) => {
-        await invoke('generate_reimbursement_html', {
-          matchResults: props.matchResults,
-          name: props.formInfo.name,
-          department: props.formInfo.department,
-          destination: props.formInfo.destination,
-          travelStart: props.formInfo.travelStart,
-          travelEnd: props.formInfo.travelEnd,
-          companions: props.formInfo.companions,
-          hotelLevel: props.formInfo.hotelLevel,
-          outputPath
-        })
-      },
-    })
-    if (outcome === 'cancelled') return
-    toast(outcome === 'shared' ? '报销单 HTML 已生成，已保存到应用导出目录' : '报销单 HTML 已生成！', 'success')
-  } catch (e) {
-    console.error('生成失败:', e)
-    toast('生成失败: ' + e, 'error')
-  } finally {
-    loading.value = false
-  }
-}
-
 async function exportComparisonImagePdf() {
   if (props.trips?.length) {
     await exportEachTrip(async (trip, dir) => {
@@ -263,41 +210,6 @@ async function exportFormXlsx() {
     })
     if (outcome === 'cancelled') return
     toast(outcome === 'shared' ? '报销单 Excel 已生成，已保存到应用导出目录' : '报销单 Excel 已生成！', 'success')
-  } catch (e) {
-    console.error('生成失败:', e)
-    toast('生成失败: ' + e, 'error')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function exportComparisonXlsx() {
-  if (props.trips?.length) {
-    await exportEachTrip(async (trip, dir) => {
-      const outputPath = `${dir}/${tripFileName('信息对照单', 'xlsx', trip)}`
-      await invoke('generate_comparison_xlsx', {
-        matchResults: trip.matches,
-        outputPath,
-      })
-      return outputPath
-    }, '正在生成完整信息对照单...')
-    return
-  }
-  loading.value = true
-  loadingMessage.value = '正在生成完整信息对照单...'
-  try {
-    const outcome = await exportWithSaveDialog({
-      fileName: defaultFileName('信息对照单', 'xlsx'),
-      filters: [{ name: 'Excel', extensions: ['xlsx'] }],
-      run: async (outputPath) => {
-        await invoke('generate_comparison_xlsx', {
-          matchResults: props.matchResults,
-          outputPath
-        })
-      },
-    })
-    if (outcome === 'cancelled') return
-    toast(outcome === 'shared' ? '完整信息对照单已生成，已保存到应用导出目录' : '完整信息对照单已生成！', 'success')
   } catch (e) {
     console.error('生成失败:', e)
     toast('生成失败: ' + e, 'error')

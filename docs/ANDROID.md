@@ -613,6 +613,34 @@ Tauri 模板版本。所以 `scripts/android-apk.ps1` 只往 MainActivity 的 `<
 `platform::publish_output_file` 发布 —— Android 弹系统分享面板、桌面直接落导出目录，
 和普通导出（报销单 / 对照表）是同一条通道。
 
+### 按行程打包原始素材
+
+「已收文件」是文件视角；报销要交付的是「这趟出差的原始票据」。行程详情页顶部的
+**打包原始素材**把一趟行程用到的原件重新归拢成一个 zip（`src-tauri/src/trip_materials.rs`）：
+
+```text
+行程原始素材_成都_20260506-20260515.zip
+  ├ 素材清单.txt        ← 行程摘要 + 逐文件归类 + 缺失说明
+  ├ 发票/...           ← invoice.source.path
+  ├ 行程单/...         ← invoice.itinerary_file（只有文件名，后端按名回文件库找）
+  ├ 水单/...           ← invoice.water_bills
+  └ 账单/...           ← 文件库里全部账单文件（整份账单，不按行程拆）
+```
+
+- **为什么解析放后端**：三类引用的确定性不一样 —— 发票有绝对路径，行程单只有文件名
+  （`doc.file_name`），水单可能指向已被清掉的缓存。统一规则：路径还在就直接用 →
+  否则按文件名回 `library/index.json` 找（同名取最新入库）→ 都没有就进 `missing`，
+  绝不编造空包。同一份原件被多个条目引用时按真实路径只打一次。
+- **两端交付**：桌面先弹「另存为」拿 `output_path`（缺 `.zip` 会自动补上）；Android
+  不传，后端写到 `cache/exports` 后走 `publish_output_file` 弹分享面板（MIME 由
+  `android_share::mime_for` 给出 `application/zip`）。
+- **缺失不致命**：原件找不到时导出照常完成，界面提示「N 个原件已不在文件库，未打包」，
+  清单里也逐条列出，方便回去重新导入。
+
+> **已知缺口**：水单走的是「选择文件 → 缓存中转」，没有经过 `library_add` 入库
+> （见 `WaterBillManager.vue`），Android 上缓存被系统清掉后水单原件会丢。打包时它会被
+> 计入「未打包」而不是静默漏掉；要长期留存需要让添加水单时一并入库。
+
 ### 实测记录（模拟器 Medium_Phone_API_36.1）
 
 | 步骤 | 结果 |
