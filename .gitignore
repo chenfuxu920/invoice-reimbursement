@@ -36,3 +36,6 @@ data/
 docs/screenshots-v2/
 scripts/screenshot-v2.mjs
 src-tauri/gen/android/
+
+# ocr-rs 构建时下载的 MNN 预编译缓存（Android 交叉编译用，几十 MB，不入库）
+src-tauri/vendor/ocr-rs/3rd_party/

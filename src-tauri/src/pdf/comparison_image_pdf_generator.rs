@@ -1144,8 +1144,9 @@ pub fn generate_comparison_image_pdf_with_ocr(
 
             let mut marked = false;
             if let Some(filename) = &result.invoice.itinerary_file {
-                let pdf_path = Path::new(invoice_dir).join(filename);
-                if pdf_path.exists() {
+                // 文件库按内容哈希分目录存放，发票与行程单不在同一目录，必须按文件名
+                // 到库内找（见 `pdf::resolve_itinerary_pdf`），不能只拼 invoice_dir
+                if let Some(pdf_path) = super::resolve_itinerary_pdf(invoice_dir, filename) {
                     let src = lopdf::Document::load(&pdf_path)?;
                     let page_count = src.get_pages().len() as u32;
                     let usable = !by_page.is_empty()
