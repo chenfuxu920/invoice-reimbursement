@@ -636,6 +636,95 @@ Tauri 模板版本。所以 `scripts/android-apk.ps1` 只往 MainActivity 的 `<
 
 ---
 
+## 7.10 用系统打开发票原文件（ACTION_VIEW）
+
+发票详情页的「用系统打开」在桌面端是 `cmd /c start` / `open` / `xdg-open`
+（`lib.rs` 的 `open_file_with_system`），Android 上对应 `ACTION_VIEW` +
+`FileProvider` 生成的 `content://` URI。实现放在**同一个** `ShareBridge` 里
+（`ShareBridge.openFile`），因为它和导出分享共用 Activity、FileProvider 与 JNI 注册，
+不需要再来一套 `init` / proguard keep / MainActivity 改动。
+
+### 为什么必须先复制一份到缓存
+
+`FileProvider.getUriForFile()` 只认 `res/xml/file_paths.xml` 里声明的根，本项目声明的是：
+
+```xml
+<paths>
+  <external-path name="my_images" path="." />        <!-- /sdcard -->
+  <cache-path name="my_cache_images" path="." />     <!-- cacheDir -->
+</paths>
+```
+
+而文件库落在 `app_data_dir/library/blobs`，也就是 `/data/data/<pkg>/library/...`
+—— 两个根都不覆盖它，直接拿它生成 URI 会抛：
+
+```
+java.lang.IllegalArgumentException: Failed to find configured root that contains /data/data/com.invoice_reimbursement.app/library/blobs/xx/x.pdf
+```
+
+所以 `ShareBridge.openFile` 会先把文件复制到 `cacheDir/open-view/<路径哈希>-<大小>/<原名>`：
+
+- **已经在 cacheDir 里的不复制**（分享中转、导出文件本来就在范围内）；
+- 键里带**大小**，同一个文件重复点「用系统打开」命中同一份副本，不会每点一次堆一份；
+- 每次打开前清理**超过 1 小时**的副本（正在被外部阅读器查看的不会有这么老）。
+
+### 手机上没有能打开它的应用时
+
+`startActivity` 会抛 `ActivityNotFoundException`（没装 PDF 阅读器 / 图片查看器）。
+这时退化成**分享面板**（`shareFile`），用户仍能把文件发出去或存网盘，
+不会卡在一个点了没反应的死按钮上。
+
+### 前端要给出反馈
+
+`open_file_with_system` 失败时后端返回 `Err(描述)`，前端 `InvoiceDetailModal.vue`
+必须 toast 出来 —— 早先这里只 `console.error`，手机上表现就是「按钮无效」。
+
+---
+
+## 7.11 行程单 ↔ 网约车发票的跨批次配对
+
+### 问题
+
+后端 `pair_invoices_with_itineraries`（`pdf/invoice_pipeline.rs`）只在**一次解析批次内**
+配对：遍历本批的行程单，在本批发票里找金额相符、还没有行程明细的那张；**找不到就造一张
+占位发票**（`seller_name="市内交通"`、无发票号、`itinerary_file` 指向行程单）。
+
+桌面端一次拖进整个报销文件夹，发票和行程单同批到达，所以几乎不会留下占位发票。
+
+手机上每个文件是单独进来的（微信分享一条、文件管理器「用其它应用打开」一条、收件箱再补一条），
+于是：
+
+1. 先导入滴滴**行程单** → 批里没有发票 → 生成一张「市内交通」占位发票；
+2. 后导入滴滴**发票** → 这一批只有它自己 → 不会回头认领那张占位发票。
+
+用户看到的就是「行程单自己形成了一张没有发票号的空发票」，报销时对不上账。
+
+### 做法：配对提升到发票集合级别
+
+`src/composables/itineraryPairing.ts` 的 `reconcileItineraryPairing()` 做全量重配：
+
+1. 找出所有**占位发票**（`isItineraryPlaceholder`：有行程明细 + 无发票号 +
+   销售方是「市内交通」+ 有 `itinerary_file`，四个条件缺一不可）；
+2. 对每张占位发票，在**真实发票**里找金额相符、行程明细为空、且没被别的占位发票认领的那张：
+   先按分精确匹配（`≤0.01`），找不到再放宽到 `≤2.0`（与后端回退逻辑一致）；
+3. 命中 → 把行程明细、`itinerary_file` 搬过去，类别设为 `CityTransport`，删掉占位发票；
+4. 同一份行程单被**重复识别**（`itinerary_file` 已在某张真实发票上）→ 直接丢弃这条重复记录。
+
+算法**幂等**：已经配对好的数据再执行一遍不产生任何改动。所以可以无脑地在这些地方调用：
+
+| 时机 | 位置 | 作用 |
+| --- | --- | --- |
+| 每批解析完 | `parsePipeline.ts` 的 `parseFiles` 末尾 | 新发票当场认领历史占位发票（反之亦然） |
+| 应用启动 | `persistence.ts` 的 `initPersistence` | 修复升级前已经产生的错配历史数据 |
+
+用户一旦给占位发票补上发票号（详情页可编辑），它就不再是占位记录，不会被合并或删除。
+
+> **为什么不把这套逻辑放后端**：后端的解析是「一次调用一批文件」，本身不持有跨批次的
+> 发票集合；而权威发票列表在前端 store（并整体持久化到 `state.json`）。
+> 在前端做全量重配最简单，也天然覆盖「重新识别」这条路径。
+
+---
+
 ## 8. 故障排查（都是本次移植实际踩到的）
 
 ### 8.1 环境与构建
