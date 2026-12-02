@@ -94,8 +94,9 @@ pub fn generate_comparison_html(
                 .invoice
                 .itinerary_file
                 .as_ref()
-                .map(|name| Path::new(invoice_dir).join(name))
-                .filter(|p| p.exists())
+                // 文件库按内容哈希分目录存放，发票与行程单不在同一目录，
+                // 只拼 invoice_dir 会找不到（见 `pdf::resolve_itinerary_pdf`）
+                .and_then(|name| super::resolve_itinerary_pdf(invoice_dir, name))
                 .map(|p| normalize_path(&p.to_string_lossy()))
                 .filter(|p| !used_itinerary_pdfs.contains(p))
                 .or_else(|| {
