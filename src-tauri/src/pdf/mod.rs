@@ -5,6 +5,7 @@ pub mod comparison_image_pdf_generator;
 pub mod comparison_xlsx_generator;
 pub mod debug_extract;
 pub mod export_order;
+pub mod font_source;
 pub mod form_builder;
 pub mod form_generator;
 pub mod form_html_generator;

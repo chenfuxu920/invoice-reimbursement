@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use allsorts::binary::read::ReadScope;
 use allsorts::font_data::FontData;
@@ -33,33 +32,24 @@ pub struct CjkFont {
     pub width_1000: BTreeMap<char, u16>,
 }
 
-fn find_system_font() -> Option<Vec<u8>> {
-    let candidates: Vec<&str> = if cfg!(target_os = "windows") {
-        vec![
-            "C:/Windows/Fonts/simsun.ttc",
-            "C:/Windows/Fonts/simhei.ttf",
-            "C:/Windows/Fonts/msyh.ttc",
-        ]
-    } else {
-        vec![
-            "/usr/share/fonts/truetype/noto-cjk/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        ]
-    };
-    for p in candidates {
-        if Path::new(p).exists() {
-            if let Ok(bytes) = std::fs::read(p) {
-                return Some(bytes);
-            }
-        }
-    }
-    None
+/// 子集化系统 CJK 字体并嵌入文档，返回 char→CID 映射。
+///
+/// 字体来源见 [`crate::pdf::font_source`]：桌面用系统字体，Android 用内嵌字体
+/// （系统自带的 Noto CJK 是 CFF 轮廓，allsorts 的 subset 不支持）。
+pub fn embed(doc: &mut Document, chars: &BTreeSet<char>) -> Result<CjkFont, String> {
+    let src = crate::pdf::font_source::load()?;
+    embed_with_font(doc, chars, &src.bytes, src.index)
+        .map_err(|e| format!("{e}（字体来源: {}）", src.origin))
 }
 
-/// 子集化系统 CJK 字体并嵌入文档，返回 char→CID 映射。
-pub fn embed(doc: &mut Document, chars: &BTreeSet<char>) -> Result<CjkFont, String> {
-    let font_bytes = find_system_font().ok_or("未找到系统 CJK 字体")?;
-    let face = Face::parse(&font_bytes, 0).map_err(|e| format!("解析字体失败: {e:?}"))?;
+/// 用指定的字体字节做子集化并嵌入。测试直接喂内嵌字体，避免依赖宿主机字体。
+pub(crate) fn embed_with_font(
+    doc: &mut Document,
+    chars: &BTreeSet<char>,
+    font_bytes: &[u8],
+    font_index: u32,
+) -> Result<CjkFont, String> {
+    let face = Face::parse(font_bytes, font_index).map_err(|e| format!("解析字体失败: {e:?}"))?;
 
     let mut gids: Vec<u16> = chars
         .iter()
@@ -72,11 +62,11 @@ pub fn embed(doc: &mut Document, chars: &BTreeSet<char>) -> Result<CjkFont, Stri
         return Err("文字不含可映射字形".to_string());
     }
 
-    let font_file = ReadScope::new(&font_bytes)
+    let font_file = ReadScope::new(font_bytes)
         .read::<FontData>()
         .map_err(|e| format!("字体解析失败: {e}"))?;
     let provider = font_file
-        .table_provider(0)
+        .table_provider(font_index as usize)
         .map_err(|e| format!("字体表读取失败: {e}"))?;
 
     let mut glyph_ids = vec![0u16];
