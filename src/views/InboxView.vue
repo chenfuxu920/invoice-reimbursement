@@ -35,6 +35,9 @@
       <InvoiceDropZone :loading="invoiceStore.loading" @files-selected="handleInvoiceFiles" @bills-import="handleBillImport" />
     </div>
 
+    <!-- 已收文件（文件库）：原始文件列表 + 按类型/状态筛选 + 批量导出 zip -->
+    <LibraryFileList />
+
     <!-- 自动匹配条 -->
     <section v-if="canMatch || hasMatched" class="card mt-6 px-4 sm:px-5 py-4 flex flex-wrap items-center justify-between gap-4 animate-fade-in-up" style="animation-delay: 100ms">
       <div class="flex items-center gap-4 sm:gap-6 min-w-0">
@@ -297,9 +300,11 @@ import {
   ScanSearch, Sparkles, CheckCircle2, Wand2, Loader2,
 } from 'lucide-vue-next'
 import { useInvoiceStore } from '../stores/invoice'
+import { useLibraryStore } from '../stores/library'
 import { usePaymentStore } from '../stores/payment'
 import { useMatchStore } from '../stores/match'
 import InvoiceDropZone from '../components/InvoiceDropZone.vue'
+import LibraryFileList from '../components/LibraryFileList.vue'
 import InvoiceCard from '../components/InvoiceCard.vue'
 import BillImporter from '../components/BillImporter.vue'
 import PaymentTable from '../components/PaymentTable.vue'
@@ -320,6 +325,11 @@ import WaterBillAutoBindPanel from '../components/WaterBillAutoBindPanel.vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { consumePendingDrop } from '../composables/pendingDrop'
+import { isAndroid } from '../composables/platform'
+import { ACCEPT_TICKETS, pickDirectory, pickFiles } from '../composables/filePicker'
+import { intakeFiles } from '../composables/parsePipeline'
+import { clearPersistedState } from '../composables/persistence'
+import type { LibraryFileSource } from '../types/library'
 import { useCountUp } from '../composables/useCountUp'
 import type { Invoice, InvoiceCategory, ParseError, PaymentRecord, MatchResult, ItineraryPaymentPair } from '../types'
 import { CATEGORY_LABELS } from '../types/invoice'
@@ -327,6 +337,7 @@ import { getCategoryBadgeClass, getCategoryIcon } from '../utils/category'
 import { getPaymentSourceLabel, getPaymentSourceTileClass } from '../utils/payment'
 
 const invoiceStore = useInvoiceStore()
+const libraryStore = useLibraryStore()
 const paymentStore = usePaymentStore()
 const matchStore = useMatchStore()
 const router = useRouter()
@@ -411,8 +422,8 @@ function confirmDeleteInvoice() {
 onMounted(() => {
   const drop = consumePendingDrop()
   if (!drop) return
-  if (drop.invoices.length) handleInvoiceFiles(drop.invoices)
-  if (drop.bills.length) handleBillImport(drop.bills)
+  if (drop.invoices.length) handleInvoiceFiles(drop.invoices, 'drop')
+  if (drop.bills.length) handleInvoiceFiles(drop.bills, 'drop')
 })
 
 let unlistenRecognize: (() => void) | undefined
@@ -452,121 +463,90 @@ const loadingMessage = computed(() => {
   return '处理中...'
 })
 
-async function handleInvoiceFiles(paths: string[]) {
-  // 通过 Rust 展开所有路径（目录递归收集、文件直接保留），同时收集发票与账单文件
-  const resolved: string[] = await invoke('collect_files', {
-    paths,
-    extensions: ['pdf', 'jpg', 'jpeg', 'png', 'xlsx', 'xls', 'csv'],
-  })
-  if (resolved.length === 0) return
-
-  const bills = resolved.filter(p => /\.(xlsx|xls|csv)$/i.test(p))
-  const invoiceFiles = resolved.filter(p => !/\.(xlsx|xls|csv)$/i.test(p))
-  if (bills.length > 0) await handleBillImport(bills)
-
-  const pdfs = invoiceFiles.filter(p => p.toLowerCase().endsWith('.pdf'))
-  const images = invoiceFiles.filter(p => !p.toLowerCase().endsWith('.pdf'))
-
+/**
+ * 统一导入入口：**先把原始文件收进文件库（持久化），再解析**。
+ *
+ * 走 parsePipeline 而不是直接调后端解析命令，原因：
+ * - 文件先入库，解析失败 / App 被杀都不会丢文件，可以重试、可以批量导出；
+ * - 手动选择、拖拽、文件夹导入、其它 App 分享这四条入口共用同一套逻辑。
+ *
+ * `source` 只影响文件库里记录的「来源」，用于收集箱筛选。
+ */
+async function handleInvoiceFiles(paths: string[], source: LibraryFileSource = 'picker') {
+  if (paths.length === 0) return
   recognizeProgress.value = null
-  invoiceStore.loading = true
-  const skipped: string[] = []
+  globalLoading.value = true
   try {
-    for (const path of images) {
-      try {
-        const added = await invoiceStore.addInvoice(path, 'image')
-        if (!added) skipped.push('(图片发票)')
-      }
-      catch (e) { console.error('添加发票失败:', e) }
+    const result = await intakeFiles(paths, source)
+
+    if (result.added === 0 && result.existing === 0) {
+      const reason = result.skipped.length > 0 ? `：${result.skipped.slice(0, 3).join('、')}` : ''
+      toast(`没有可导入的发票或账单文件${reason}`, 'info')
+      return
     }
-    if (pdfs.length > 0) {
-      const result: { invoices: any[], errors: [string, string][], duplicates: string[] } = await invoke('batch_recognize', { filePaths: pdfs })
-      const crossSkipped = invoiceStore.addInvoicesSkipDuplicates(result.invoices)
-      skipped.push(...result.duplicates, ...crossSkipped)
-      const errs: ParseError[] = result.errors.map(([name, msg], i) => ({
-        id: `pdf-${Date.now()}-${i}`,
-        filePath: name,
-        fileName: name.replace(/\\/g, '/').split('/').pop() || name,
-        message: msg,
-      }))
-      invoiceStore.addParseErrors(errs)
+
+    notifyDuplicates(result.parse.skipped)
+
+    const { invoiceCount, paymentCount } = result.parse
+    const errCount = result.parse.errors.length
+    const parts: string[] = []
+    if (invoiceCount > 0) parts.push(`发票 ${invoiceCount} 张`)
+    if (paymentCount > 0) parts.push(`账单 ${paymentCount} 条`)
+    if (parts.length === 0) parts.push('没有新增记录')
+    const reused = result.existing > 0 ? `（其中 ${result.existing} 个文件已在库中，未重复解析）` : ''
+
+    if (errCount > 0) {
+      toast(`导入完成：${parts.join('，')}；${errCount} 个文件识别失败，详见下方错误区${reused}`, 'error')
+    } else {
+      toast(`导入完成！${parts.join('，')}${reused}`, 'success')
     }
   } catch (e) {
-    console.error('批量识别失败:', e)
+    console.error('导入失败:', e)
+    toast('导入失败: ' + e, 'error')
   } finally {
-    invoiceStore.loading = false
+    globalLoading.value = false
   }
-  notifyDuplicates(skipped)
 }
 
+/// 账单导入入口（模板里 BillImporter / InvoiceDropZone 的 bills-import 事件用）。
+/// 流水线内部按扩展名自动分流，这里不需要单独处理，只是补一个专用 loading 状态。
 async function handleBillImport(paths: string[]) {
-  const resolved: string[] = await invoke('collect_files', { paths, extensions: ['xlsx', 'xls', 'csv'] })
-  if (resolved.length === 0) return
-
+  if (paths.length === 0) return
   billLoading.value = true
   try {
-    for (const filePath of resolved) {
-      await paymentStore.importBill(filePath)
-    }
-  } catch (e) {
-    console.error('导入账单失败:', e)
+    await handleInvoiceFiles(paths, 'picker')
   } finally {
     billLoading.value = false
   }
 }
 
 async function handleGlobalImport() {
+  // Android 没有目录选择对话框（WebView 不支持 webkitdirectory，plugin-dialog 也只选文件），
+  // 所以走自定义的 SAF 桥：系统目录选择器 → Kotlin 递归把文件复制到应用缓存 →
+  // 返回真实路径 → 和桌面一样交给 handleInvoiceFiles（它内部用 collect_files 统一展开）。
+  // 桥不可用（理论不会发生）时退化成多选文件，保证功能不中断。
+  if (isAndroid) {
+    try {
+      const dirFiles = await pickDirectory()
+      // 空数组 = 用户取消或目录里没有可识别文件，直接结束，不要再弹一次选择器
+      if (dirFiles.length > 0) await handleInvoiceFiles(dirFiles, 'directory')
+      return
+    } catch (e) {
+      // 用 console.error 而不是 warn：wry 只把 ERROR 级别稳定转发到 logcat
+      console.error('[globalImport] 目录选择不可用，回退到多选文件:', e)
+      const picked = await pickFiles({ multiple: true, accept: ACCEPT_TICKETS })
+      if (!picked.length) return
+      await handleInvoiceFiles(picked, 'picker')
+    }
+    return
+  }
   const { open } = await import('@tauri-apps/plugin-dialog')
   const selected = await open({ directory: true, multiple: true, title: '选择数据文件夹（可多选）' })
   if (!selected) return
 
   const dirs = Array.isArray(selected) ? selected : [selected]
-
-  recognizeProgress.value = null
-  globalLoading.value = true
-  let totalInvoices = 0
-  let totalPayments = 0
-  let allErrors: [string, string][] = []
-  const allSkipped: string[] = []
-
-  try {
-    const result = await invoke<{
-      invoices: any[]
-      payments: any[]
-      errors: [string, string][]
-      duplicates: string[]
-    }>('batch_global_import', { dirPaths: dirs })
-
-    const crossSkipped = invoiceStore.addInvoicesSkipDuplicates(result.invoices)
-    allSkipped.push(...result.duplicates, ...crossSkipped)
-    for (const p of result.payments) {
-      paymentStore.payments.push(p)
-    }
-
-    totalInvoices += result.invoices.length - crossSkipped.length
-    totalPayments += result.payments.length
-    allErrors.push(...result.errors)
-    const errs: ParseError[] = result.errors.map(([name, msg], i) => ({
-      id: `global-${Date.now()}-${i}`,
-      filePath: name,
-      fileName: name.replace(/\\/g, '/').split('/').pop() || name,
-      message: msg,
-    }))
-    invoiceStore.addParseErrors(errs)
-
-    const errCount = allErrors.length
-    const dupCount = allSkipped.length
-    const dupLine = dupCount > 0 ? `\n跳过重复发票 ${dupCount} 张：${formatDupDetail(allSkipped)}` : ''
-    if (errCount > 0) {
-      toast(`全局导入完成。成功：发票 ${totalInvoices} 张，账单 ${totalPayments} 条；失败 ${errCount} 个文件，详见下方错误区。${dupLine}`, 'error')
-    } else {
-      toast(`全局导入完成！\n共导入发票 ${totalInvoices} 张，账单 ${totalPayments} 条${dupLine}`, 'success')
-    }
-  } catch (e) {
-    console.error('全局导入失败:', e)
-    toast('全局导入失败: ' + e, 'error')
-  } finally {
-    globalLoading.value = false
-  }
+  // 走统一流水线：目录由后端 collect_files 递归展开，文件先入库再解析
+  await handleInvoiceFiles(dirs, 'directory')
 }
 
 function notifyDuplicates(skipped: string[]) {
@@ -584,11 +564,22 @@ function handleClearAll() {
   clearConfirmVisible.value = true
 }
 
-function doClearAll() {
+async function doClearAll() {
   clearConfirmVisible.value = false
   invoiceStore.clearInvoices()
   paymentStore.clearPayments()
   matchStore.clearMatches()
+  // 文件库里的原始文件也一起清：用户点「清空全部」就是要从头开始，
+  // 留着文件会让「已收文件」和空白的发票列表对不上。
+  try {
+    const ids = libraryStore.files.map(f => f.id)
+    if (ids.length > 0) await libraryStore.remove(ids)
+    libraryStore.reset()
+  } catch (e) {
+    console.error('清空文件库失败:', e)
+  }
+  // 再抹掉落盘的状态快照（之后的空状态还会被防抖保存覆盖一次，无副作用）
+  await clearPersistedState()
   toast('已清空全部数据', 'info')
 }
 
