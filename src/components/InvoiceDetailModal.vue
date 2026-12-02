@@ -153,6 +153,7 @@ import { ref, computed, watch, reactive, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import type { Invoice, Itinerary } from '../types'
 import { getCategoryStyle, getCategoryBadgeClass } from '../utils/category'
+import { toast } from '../composables/toast'
 import AppButton from './ui/AppButton.vue'
 import AppIcon from './ui/AppIcon.vue'
 import WaterBillManager from './WaterBillManager.vue'
@@ -362,6 +363,7 @@ async function handleOpenFile() {
     await invoke('open_file_with_system', { filePath: props.invoice.source.path })
   } catch (e) {
     console.error('打开文件失败:', e)
+    toast(`打开文件失败：${e instanceof Error ? e.message : e}`, 'error')
   }
 }
 </script>
