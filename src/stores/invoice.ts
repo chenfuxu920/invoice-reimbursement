@@ -2,6 +2,8 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type { Invoice, InvoiceCategory, ParseError } from '../types'
 import { invoke } from '@tauri-apps/api/core'
+import { reconcileItineraryPairing } from '../composables/itineraryPairing'
+import type { PairingResult } from '../composables/itineraryPairing'
 
 export const useInvoiceStore = defineStore('invoice', () => {
   const invoices = ref<Invoice[]>([])
@@ -82,5 +84,16 @@ export const useInvoiceStore = defineStore('invoice', () => {
     invoices.value.push(invoice)
   }
 
-  return { invoices, loading, parseErrors, addInvoice, addInvoicesSkipDuplicates, removeInvoice, updateCategory, updateInvoice, clearInvoices, addParseErrors, removeParseError, clearParseErrors, addManualInvoice }
+  /**
+   * 跨批次修复「行程单没配上发票」的占位记录：把行程明细并回金额相符的真实发票并
+   * 删掉占位发票，返回合并的数量。
+   *
+   * 后端只在单次解析批次内配对，手机上文件是一条一条进来的，所以每批解析完和启动时
+   * 都要调一次。算法幂等，随时调都安全（见 `composables/itineraryPairing.ts`）。
+   */
+  function reconcileItineraries(): PairingResult {
+    return reconcileItineraryPairing(invoices.value)
+  }
+
+  return { invoices, loading, parseErrors, addInvoice, addInvoicesSkipDuplicates, removeInvoice, updateCategory, updateInvoice, clearInvoices, addParseErrors, removeParseError, clearParseErrors, addManualInvoice, reconcileItineraries }
 })

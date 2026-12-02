@@ -231,6 +231,55 @@ export const useMatchStore = defineStore('match', () => {
     invalidateTrips()
   }
 
+  /// 把匹配数据从一张发票挪到另一张 —— 专用于「行程单占位发票」被合并进真实发票。
+  ///
+  /// 占位发票金额与真实发票相同，用户可能已经把它自动匹配到滴滴付款、甚至分进了某一趟；
+  /// 合并后占位发票要被删掉，匹配关系必须跟着搬到真实发票上，否则那笔付款会退回未匹配、
+  /// 趟里留下指向已删发票的悬空引用。
+  ///
+  /// 不调用 invalidateTrips：发票金额与类别都没变（合并只是把行程明细挂上去），
+  /// 用户已确认的分趟结果仍然有效。
+  function remapInvoiceId(fromId: string, toId: string, invoice: Invoice) {
+    if (fromId === toId) return
+
+    const from = matches.value.find(m => m.invoice_id === fromId)
+    const to = matches.value.find(m => m.invoice_id === toId)
+
+    if (from && to) {
+      // 两张都匹配过：付款并到真实发票，去重后丢掉占位那条
+      for (const pid of from.payment_ids) {
+        if (to.payment_ids.includes(pid)) continue
+        to.payment_ids.push(pid)
+        const pay = from.payments.find(p => p.id === pid)
+        if (pay) to.payments.push(pay)
+      }
+      to.amount_diff = Math.abs(to.invoice.amount - to.payments.reduce((s, p) => s + p.amount, 0))
+      matches.value = matches.value.filter(m => m !== from)
+    } else if (from) {
+      from.invoice_id = toId
+      from.invoice = invoice
+    }
+
+    // 趟内引用跟着换；同一趟里若已有真实发票，就不要放两份
+    for (const trip of trips.value) {
+      const idx = trip.matches.findIndex(m => m.invoice_id === fromId)
+      if (idx < 0) continue
+      trip.ticketIds = trip.ticketIds.map(id => (id === fromId ? toId : id))
+      const dup = trip.matches.some(m => m.invoice_id === toId)
+      const moved = dup ? undefined : matches.value.find(m => m.invoice_id === toId)
+      trip.matches.splice(idx, 1)
+      if (moved) trip.matches.splice(idx, 0, moved)
+    }
+
+    // 未匹配列表 / 未归趟原因
+    unmatchedInvoices.value = unmatchedInvoices.value.filter(i => i.id !== fromId)
+    const reason = unassignedReasons.value[fromId]
+    if (reason) {
+      const { [fromId]: _dropped, ...rest } = unassignedReasons.value
+      unassignedReasons.value = rest[toId] ? rest : { ...rest, [toId]: { ...reason, invoice_id: toId } }
+    }
+  }
+
   /// 从匹配结果中摘除一笔支付：同步 payments/payment_ids/行程配对与金额差。
   /// 调用方负责处理摘除后 payments 为空的情况（整张取消匹配）。
   function detachPaymentFromMatch(match: MatchResult, paymentId: string) {
@@ -412,7 +461,7 @@ export const useMatchStore = defineStore('match', () => {
     trips, unassigned, unassignedReasons, segmentOrigin, reasonFor,
     needsSegmentation,
     autoMatch, unmatchInvoice, deleteInvoice, manualMatch, removePayment, updateInvoiceCategory,
-    registerManualPayment,
+    registerManualPayment, remapInvoiceId,
     renderReimbursementHtml, saveReimbursementHtml, clearMatches,
     resegment, moveToTrip, createTripFromTicket, updateMatchInvoice,
     acknowledgeExportGaps, consumeExportAcknowledge,
