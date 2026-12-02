@@ -1,5 +1,7 @@
 <template>
-  <div class="card card-hover p-4 cursor-pointer animate-fade-in-up" @click="expanded = !expanded">
+  <!-- min-w-0：本卡片是 grid 的单列 item，默认 min-width:auto 会被内容撑开，
+       导致整列宽过手机屏幕、页面出现横向滚动（右侧金额/水单/删除那一组固定宽度撑的） -->
+  <div class="card card-hover p-4 cursor-pointer animate-fade-in-up min-w-0" @click="expanded = !expanded">
     <div class="flex justify-between items-start gap-3">
       <!-- 左侧：类别图标 + 金额/销售方 -->
       <div class="flex items-start gap-3 flex-1 min-w-0">
@@ -48,8 +50,8 @@
     <!-- 内联展开摘要 -->
     <div v-if="expanded" class="mt-3 pt-3 border-t border-slate-100 space-y-2 text-sm animate-fade-in">
       <div class="flex flex-wrap gap-x-6 gap-y-1 text-slate-600">
-        <span class="text-xs">商品/服务: <b class="font-medium">{{ invoice.item_name || '无' }}</b></span>
-        <span class="text-xs">来源文件: <b class="font-medium">{{ sourceFileName }}</b></span>
+        <span class="text-xs min-w-0 break-words">商品/服务: <b class="font-medium">{{ invoice.item_name || '无' }}</b></span>
+        <span class="text-xs min-w-0 break-words">来源文件: <b class="font-medium">{{ sourceFileName }}</b></span>
       </div>
       <div v-if="invoice.itineraries?.length">
         <p class="text-xs font-medium text-slate-500 mb-1.5">行程明细 ({{ invoice.itineraries.length }})</p>
