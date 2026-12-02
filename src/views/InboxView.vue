@@ -102,7 +102,7 @@
 
         <div class="space-y-2">
           <div v-for="(inv, i) in filteredUnmatchedInvoices" :key="inv.id"
-               class="card card-hover group flex flex-wrap items-center justify-between gap-3 px-4 py-3 cursor-pointer animate-fade-in-up"
+               class="card card-hover group flex flex-wrap items-center justify-between gap-3 px-4 py-3 cursor-pointer animate-fade-in-up min-w-0"
                :style="{ animationDelay: `${i * 50}ms` }"
                @click="handleViewInvoice(inv)">
             <div class="flex items-center gap-3 min-w-0">
@@ -115,7 +115,10 @@
                 <p class="text-xs text-slate-400 truncate">{{ inv.seller_name || '未知销售方' }}</p>
               </div>
             </div>
-            <div class="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
+            <!-- 不写 shrink-0：这一组（金额 + 类别 + 水单 + 手动匹配 + 删除）在小屏上合计
+                 超过卡片宽度，硬撑会顶破卡片、把整页撑出横向滚动。允许收缩后由 flex-wrap
+                 在组内换行。 -->
+            <div class="flex flex-wrap items-center gap-2 sm:gap-3">
               <span class="font-bold text-slate-800 num">¥{{ inv.amount.toFixed(2) }}</span>
               <select :value="inv.category" @change="handleUpdateCategory(inv.id, ($event.target as HTMLSelectElement).value as InvoiceCategory)" @click.stop
                       class="input-sm !w-auto !py-1 text-xs cursor-pointer"
