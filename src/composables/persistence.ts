@@ -27,6 +27,7 @@ import { usePaymentStore } from '../stores/payment'
 import { useMatchStore } from '../stores/match'
 import { useWaterBillStore } from '../stores/waterBill'
 import { useLibraryStore } from '../stores/library'
+import { toast } from './toast'
 
 /** 快照结构版本：字段增删时 +1 */
 const STATE_VERSION = 1
@@ -117,13 +118,32 @@ export async function initPersistence(): Promise<void> {
   // 2) 文件库以后端为准重新拉一次（顺便清掉孤儿解析状态）
   await stores.library.refresh()
 
-  // 3) 开始监听：之后任何 store 变更都会触发防抖保存
+  // 3) 修复历史错配：早期手机上文件是一个一个导入的，网约车行程单先到时会被后端记成
+  //    「没有发票号的市内交通占位发票」，发票后到也不会回头认领它。这里做一次全量重配
+  //    （幂等，已配好的数据不受影响），只在真的修好了东西时提示一次。
+  try {
+    const pairing = stores.invoice.reconcileItineraries()
+    if (pairing.remaps.length > 0) {
+      // 占位发票可能已经被自动匹配 / 分过趟，匹配关系要跟着搬到真实发票上
+      for (const r of pairing.remaps) stores.match.remapInvoiceId(r.from, r.to, r.invoice)
+    }
+    if (pairing.merged > 0) {
+      toast(`已自动关联 ${pairing.merged} 份行程单到对应发票`, 'info')
+    }
+    if (pairing.dropped > 0) {
+      toast(`已清理 ${pairing.dropped} 条重复的行程单记录`, 'info')
+    }
+  } catch (e) {
+    console.error('[persist] 行程单配对修复失败:', e)
+  }
+
+  // 4) 开始监听：之后任何 store 变更都会触发防抖保存
   for (const store of Object.values(stores)) {
     ;(store as unknown as { $subscribe: (cb: () => void, o: { detached: boolean }) => void })
       .$subscribe(() => scheduleSave(), { detached: true })
   }
 
-  // 4) 切到后台时立刻落盘：Android 上后台进程随时可能被回收，别指望防抖那 600ms
+  // 5) 切到后台时立刻落盘：Android 上后台进程随时可能被回收，别指望防抖那 600ms
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') void flushState()
   })

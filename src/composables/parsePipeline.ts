@@ -16,7 +16,9 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useInvoiceStore } from '../stores/invoice'
 import { usePaymentStore } from '../stores/payment'
+import { useMatchStore } from '../stores/match'
 import { useLibraryStore } from '../stores/library'
+import { toast } from './toast'
 import type { ParseError } from '../types'
 import type { LibraryFileSource } from '../types/library'
 
@@ -147,6 +149,21 @@ export async function parseFiles(paths: string[]): Promise<ParseOutcome> {
         outcome.perFile[p] = { status: 'failed', error: String(e) }
       }
     }
+  }
+
+  // 4) 跨批次配对：后端只在单批内配对，手机上网约车发票和行程单是一条一条进来的，
+  //    行程单先到时会留下占位发票。这里把两边的占位记录并回金额相符的真实发票。
+  const pairing = invoiceStore.reconcileItineraries()
+  if (pairing.remaps.length > 0) {
+    // 占位发票可能已经被自动匹配 / 分过趟，匹配关系要跟着搬到真实发票上
+    const matchStore = useMatchStore()
+    for (const r of pairing.remaps) matchStore.remapInvoiceId(r.from, r.to, r.invoice)
+  }
+  if (pairing.merged > 0) {
+    toast(`已把 ${pairing.merged} 份行程单关联到对应发票`, 'success')
+  }
+  if (pairing.dropped > 0) {
+    toast(`已清理 ${pairing.dropped} 条重复的行程单记录`, 'info')
   }
 
   return outcome
