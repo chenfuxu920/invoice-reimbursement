@@ -67,12 +67,15 @@ jobs:
           releaseBody: |
             ## 发票报销助手 v__VERSION__
 
-            自动构建的多平台安装包（Windows NSIS / macOS dmg / Linux deb+AppImage）。
+            自动构建的多平台安装包（Windows NSIS / macOS dmg / Linux deb+AppImage / Android APK）。
 
             - **Windows**: 下载 `.exe` 安装程序（可选当前用户/所有用户安装，支持中/英文）
             - **Windows 便携版**: 免安装，单 exe（`invoice-reimbursement_v*_portable.exe`），含自动更新
             - **macOS**: 下载 `.dmg`（未签名，首次打开需在"系统设置 → 隐私与安全性"中允许）
             - **Linux**: 下载 `.deb` 或 `.AppImage`
+            - **Android**: 下载 `InvoiceAssistant___VERSION___arm64-v8a.apk`（arm64-v8a 真机；安装时需允许"安装未知来源应用"）。
+              移动端已支持：文件库、发票/账单解析（PDF 文字层）、行程匹配与分趟、报销单导出、分享接收与系统分享面板。
+              注意：**当前 Android 包不含 OCR**（MNN 推理库未随包编译），图片发票请用桌面版识别。
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
@@ -95,3 +98,117 @@ jobs:
           npx tauri signer sign $exe
           gh release upload "app-v$v" $exe "$exe.sig" --clobber
           Write-Host "portable exe uploaded: $exe + $exe.sig"
+
+  # ── Android（arm64-v8a） ────────────────────────────────────────────
+  # 与桌面分开成独立 job：桌面 matrix 跑 tauri-action，Android 需要 SDK/NDK、
+  # 自己的签名步骤，以及 `tauri android init` 之后才能注入的 Kotlin 桥。
+  # 只在桌面全部完成后跑，保证 tauri-action 已把 release（draft）建好，可以直接上传。
+  publish-android:
+    needs: publish-tauri
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: setup java
+        # Gradle 8.x 只认到 Java 24；别用 lts 默认的 25，会报
+        # `Unsupported class file major version 69`
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: setup node
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: 'npm'
+
+      - name: install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+          # 桌面 job 也用 src-tauri/target；不分开 key 会互相覆盖缓存
+          key: android-aarch64
+
+      - name: setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: install NDK and SDK packages
+        # 固定 NDK 版本，避免依赖 runner 镜像里恰好装了哪一版；
+        # compileSdk 36 与 src-tauri/gen/android/app/build.gradle.kts 保持一致。
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: install frontend dependencies
+        run: npm install
+
+      # gen/android 是被 .gitignore 忽略的生成物，每次都在 CI 里现生成。
+      - name: init Android project
+        # 只编 arm64，不要让 init 顺带装另外三个 target（armv7/i686/x86_64）
+        run: npx tauri android init --ci --skip-targets-install
+
+      # 本地 scripts/android-apk.ps1 也调这个脚本：两端必须用同一份注入逻辑，
+      # 否则 CI 出的 APK 可能缺 Kotlin 桥/proguard keep/manifest 分享入口。
+      - name: inject Android bridge code
+        run: node scripts/android-inject.mjs
+
+      - name: build APK
+        env:
+          # 移动端没有自更新，但 bundle.createUpdaterArtifacts 是全局配置；
+          # 与桌面 job 一样显式给私钥并置空密码（tauri#14829：否则 signer 会等 stdin）。
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          npx tauri android build --apk --target aarch64 --ci
+          find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -printf '%p %s bytes\n'
+
+      - name: sign APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::缺少 secrets.ANDROID_KEYSTORE_BASE64，无法给 APK 签名"
+            exit 1
+          fi
+          VERSION=$(node -p "require('./package.json').version")
+          UNSIGNED=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-release-unsigned.apk' | head -n1)
+          if [ -z "$UNSIGNED" ]; then
+            echo "::error::没有找到未签名的 release APK"
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n1)
+          APK="InvoiceAssistant_${VERSION}_arm64-v8a.apk"
+          "$APKSIGNER" sign \
+            --ks "$RUNNER_TEMP/release.jks" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
+            --key-pass "env:ANDROID_KEY_PASSWORD" \
+            --out "$APK" \
+            "$UNSIGNED"
+          "$APKSIGNER" verify --print-certs "$APK" | head -n 5
+          sha256sum "$APK" > "$APK.sha256"
+          echo "APK_NAME=$APK" >> "$GITHUB_ENV"
+          ls -lh "$APK"
+
+      - name: upload APK to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          gh release upload "app-v$VERSION" "$APK_NAME" "$APK_NAME.sha256" --clobber

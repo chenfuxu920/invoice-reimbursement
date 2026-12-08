@@ -6,23 +6,23 @@ fn main() {
     // 上游只发布 android-arm64-v8a / android-armeabi-v7a 的预编译包，**没有 x86_64**，
     // 但 x86_64 可以从源码编译（已验证可行，见 docs/ANDROID.md「恢复 OCR」）。
     //
-    // 是否真的可用只取决于 `ocr` feature：Android 上要额外满足
-    //   - MNN_SOURCE_DIR 指向已 clone 的 MNN 源码（避免 build.rs 现场 git clone，国内不稳）
-    //   - PATH 里有 ninja（CMake 交叉编译不能用 VS 生成器）
-    //   - RUSTFLAGS 带 NDK sysroot 的 lib 路径（找 libc++_static.a）
-    // 这些都由 scripts/android-env.ps1 / android-apk.ps1 负责注入。
+    // 是否真的可用要同时满足「feature 打开」与「目标是桌面」：
+    //   - `ocr` 在 Cargo.toml 的 default features 里，默认就会打开；
+    //     但 ocr-rs 只在非 Android 目标的依赖表里声明，Android 上根本不会被编译。
+    //     若只判断 feature，Android 构建会去引用不存在的 `ocr_rs::`，编译直接失败。
+    //   - 真正带 OCR 的 Android 构建需要额外满足 MNN_SOURCE_DIR、ninja、NDK sysroot
+    //     等条件（见 docs/ANDROID.md 的「恢复 OCR」），那是另一条待验证的路径。
     let ocr_feature = std::env::var("CARGO_FEATURE_OCR").is_ok();
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     // Rust 1.80+ 要求显式声明自定义 cfg，否则 unexpected_cfgs lint 报警
     println!("cargo:rustc-check-cfg=cfg(ocr_available)");
-    let ocr_available = ocr_feature;
+    let ocr_available = ocr_feature && target_os != "android";
     if ocr_available {
         println!("cargo:rustc-cfg=ocr_available");
     }
     println!(
         "cargo:warning=OCR 编译开关: feature.ocr={}, target_os={}, ocr_available={}",
-        ocr_feature,
-        std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default(),
-        ocr_available
+        ocr_feature, target_os, ocr_available
     );
 
     // 复制模型文件到输出目录（开发调试时需要）
