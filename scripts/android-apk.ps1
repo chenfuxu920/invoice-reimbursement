@@ -169,93 +169,20 @@ if ($ocrEnabled) {
     if (Test-Path $stale) { Remove-Item $stale -Force }
 }
 
-# ── 3.6 注入 Android 侧 Kotlin 代码（导出分享 + 选择文件夹） ──
+# ── 3.6 注入 Android 侧代码（Kotlin 桥 / proguard / 分享 intent-filter） ──
 # gen/android 是 `tauri android init` 生成的、被 .gitignore 忽略的目录，不能直接往里改
 # 我们的 Kotlin 代码（下次 init 会被抹掉）。所以源码放在 src-tauri/android/，
 # 每次构建前整份覆盖进去 —— 用「模板覆盖」而不是正则打补丁，因为这些文件都很小，
 # 覆盖比 patch 更可预测，也不会因模板缩进变化而失效。
-# 详见 src-tauri/src/platform/{android_share,android_dir_picker}.rs 与 docs/ANDROID.md。
-$ktSrcDir = Join-Path $tauriDir 'android'
-if (Test-Path $ktSrcDir) {
-    $ktDstDir = Join-Path $androidDir 'app\src\main\java\com\invoice_reimbursement\app'
-    New-Item -ItemType Directory -Path $ktDstDir -Force | Out-Null
-    foreach ($name in @('ShareBridge.kt', 'DirPicker.kt', 'ShareIntent.kt', 'MainActivity.kt')) {
-        $src = Join-Path $ktSrcDir $name
-        if (Test-Path $src) {
-            Copy-Item $src (Join-Path $ktDstDir $name) -Force
-            Write-Host "      $name 已注入" -ForegroundColor DarkGray
-        } else {
-            Write-Warning "缺少 Kotlin 源文件: $src"
-        }
-    }
-
-    # R8 双保险：release 构建 isMinifyEnabled=true，会把这些「没有 Kotlin 调用者」的
-    # 桥类裁掉（Kotlin 侧已加 @Keep，这里再写显式 keep 规则，不依赖注解处理）。
-    $proguard = Join-Path $androidDir 'app\proguard-rules.pro'
-    if (Test-Path $proguard) {
-        $pgContent = Get-Content $proguard -Raw -ErrorAction SilentlyContinue
-        $rules = @{
-            'ShareBridge' = '导出分享桥：由 Rust 经 JNI 调用'
-            'DirPicker'   = '选择文件夹桥：由 Rust 经 JNI 调用'
-            'ShareIntent' = '分享接收桥：由 Rust 经 JNI 调用'
-        }
-        foreach ($cls in $rules.Keys) {
-            if ($pgContent -notmatch [regex]::Escape($cls)) {
-                Add-Content -Path $proguard -Value "`n# $($rules[$cls])，R8 不能裁剪或改名`n-keep class com.invoice_reimbursement.app.$cls { *; }`n"
-                Write-Host "      proguard 已添加 $cls keep 规则" -ForegroundColor DarkGray
-            }
-        }
-    }
-}
-
-# ── 3.7 注入「分享到本应用 / 用本应用打开」的 intent-filter ──
-# 必须写在 AndroidManifest 里才能被系统识别（没有运行时注册 intent-filter 的 API）。
-# manifest 里含 ${applicationId} 等占位符和 Tauri 模板配置，整份覆盖会绑死模板版本，
-# 所以只往 MainActivity 的 </intent-filter> 之后插一段固定 XML —— 幂等，已存在就跳过。
-$manifestPath = Join-Path $androidDir 'app\src\main\AndroidManifest.xml'
-if (Test-Path $manifestPath) {
-    $manifest = Get-Content $manifestPath -Raw
-    if ($manifest -notmatch 'android\.intent\.action\.SEND') {
-        # 能接的 MIME：PDF / 图片 / Excel / CSV / XML（OFD 常见）/ 通用二进制。
-        # 不用 */* —— 那会让本应用出现在所有分享菜单里（视频、纯文本…），体验很差。
-        $shareMimes = @'
-                <data android:mimeType="application/pdf" />
-                <data android:mimeType="image/*" />
-                <data android:mimeType="application/vnd.ms-excel" />
-                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
-                <data android:mimeType="text/csv" />
-                <data android:mimeType="text/comma-separated-values" />
-                <data android:mimeType="application/xml" />
-                <data android:mimeType="text/xml" />
-                <data android:mimeType="application/octet-stream" />
-'@
-        $filters = @"
-            <!-- 从其它 App 分享文件进来（微信 / 邮箱 / 浏览器 / 文件管理器） -->
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <action android:name="android.intent.action.SEND_MULTIPLE" />
-                <category android:name="android.intent.category.DEFAULT" />
-$shareMimes
-            </intent-filter>
-            <!-- 在文件管理器里「用发票报销助手打开」 -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-$shareMimes
-            </intent-filter>
-"@
-        $pattern = '(?s)(<activity[^>]*android:name="\.MainActivity".*?</intent-filter>)'
-        if ($manifest -match $pattern) {
-            # 注意不要补 </activity>：原文本里紧跟着的就是它，多写一个会让 XML 结构坏掉
-            # （Gradle 报 "Error parsing AndroidManifest.xml"）。
-            $manifest = $manifest -replace $pattern, ('$1' + "`n" + $filters)
-            Set-Content -Path $manifestPath -Value $manifest -NoNewline
-            Write-Host "      AndroidManifest 已注入分享 intent-filter" -ForegroundColor DarkGray
-        } else {
-            Write-Warning "未找到 MainActivity 的 intent-filter 锚点，分享入口未注入"
-        }
-    }
+# 注入逻辑抽在 scripts/android-inject.mjs：CI（Linux）与本脚本必须共用同一份实现，
+# 否则两边产出的 APK 能力会不一致。详见 src-tauri/src/platform/ 与 docs/ANDROID.md。
+Write-Host "[3.6/4] 注入 Android 侧 Kotlin 桥与 manifest 入口…" -ForegroundColor Green
+Push-Location $root
+try {
+    node scripts/android-inject.mjs
+    if ($LASTEXITCODE -ne 0) { throw "Android 侧注入失败" }
+} finally {
+    Pop-Location
 }
 
 # ── 4. Gradle 打包 ─────────────────────────────────────
