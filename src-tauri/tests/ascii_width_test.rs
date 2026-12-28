@@ -1,7 +1,7 @@
 #![cfg(feature = "pdfplumber")]
 //! ASCII 字符宽度回归测试
 //!
-//! 验证 `data/火车票/20000000000000000001.pdf` 中英文/数字字符宽度不再过宽。
+//! 验证 `data/火车票/` 下火车票 PDF 的中英文/数字字符宽度不再过宽。
 //!
 //! 背景：GBK-EUC-H/Identity-H CID 字体的 /W 数组只覆盖 CJK CID，
 //! pdfplumber 用 encoding_rs 解码后按 Unicode 码点查 /W（永远 miss）→
@@ -12,22 +12,36 @@
 //! Run: cargo test --features pdfplumber --test ascii_width_test -- --nocapture
 
 use invoice_reimbursement_lib::pdf::text_extractor::extract_words_raw;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-const DATA_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
-
-fn data_path(relative: &str) -> String {
-    let normalized = relative.replace('/', "\\");
-    format!("{DATA_DIR}\\{normalized}")
+fn find_train_ticket_pdf() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("TRAIN_TICKET_PDF") {
+        let path = PathBuf::from(path);
+        return path.exists().then_some(path);
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/火车票");
+    let mut pdfs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.eq_ignore_ascii_case("pdf"))
+                .unwrap_or(false)
+        })
+        .collect();
+    pdfs.sort();
+    pdfs.into_iter().next()
 }
 
 #[test]
 fn ascii_chars_half_width() {
-    let pdf_path = data_path("火车票/20000000000000000001.pdf");
-    if !Path::new(&pdf_path).exists() {
-        eprintln!("SKIP: PDF not found at {pdf_path}");
+    let Some(pdf_path) = find_train_ticket_pdf() else {
+        eprintln!("SKIP: 未设置 TRAIN_TICKET_PDF，且 data/火车票 下没有 PDF");
         return;
-    }
+    };
+    let pdf_path = pdf_path.to_string_lossy().into_owned();
 
     let words = match extract_words_raw(&pdf_path) {
         Ok(w) => w,

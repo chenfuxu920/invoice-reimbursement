@@ -6,10 +6,14 @@ fn main() {
         .get(1)
         .expect("usage: dump_render_preview <pdf_path> [dpi]");
     let dpi: u32 = args.get(2).map(|s| s.parse().unwrap_or(150)).unwrap_or(150);
-    let out_dir = "C:/Users/user/AppData/Local/Temp/opencode/preview_test";
+    let out_dir = std::env::var("PREVIEW_OUT_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("invoice_preview"))
+        .to_string_lossy()
+        .into_owned();
 
     println!("rendering {} @ {}dpi → {}", pdf_path, dpi, out_dir);
-    match render_pdf_all_pages_to_pngs(pdf_path, out_dir, dpi) {
+    match render_pdf_all_pages_to_pngs(pdf_path, &out_dir, dpi) {
         Ok(paths) => {
             for p in &paths {
                 println!("  saved: {}", p.display());
@@ -17,7 +21,7 @@ fn main() {
             println!("OK: {} pages", paths.len());
             // 用 explorer 打开输出目录
             std::process::Command::new("explorer")
-                .arg(out_dir)
+                .arg(&out_dir)
                 .spawn()
                 .ok();
         }

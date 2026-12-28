@@ -5,15 +5,17 @@
 use pdfplumber::Pdf;
 use std::path::Path;
 
-const DATA_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
+fn sample_pdf() -> Option<String> {
+    let path = std::env::var("SELLER_LINE_PDF").ok()?;
+    Path::new(&path).exists().then_some(path)
+}
 
 #[test]
 fn verify_seller_line_word_grouping() {
-    let pdf_path = format!("{DATA_DIR}\\市内交通\\100000000001_10000001.pdf");
-    if !Path::new(&pdf_path).exists() {
-        eprintln!("SKIP: PDF not found at {pdf_path}");
+    let Some(pdf_path) = sample_pdf() else {
+        eprintln!("SKIP: 未设置 SELLER_LINE_PDF 或文件不存在");
         return;
-    }
+    };
 
     let bytes = std::fs::read(&pdf_path).unwrap();
     let pdf = match Pdf::open(&bytes, None) {
@@ -92,11 +94,10 @@ fn verify_seller_line_word_grouping() {
 
 #[test]
 fn verify_full_extraction_contains_seller_name() {
-    let pdf_path = format!("{DATA_DIR}\\市内交通\\100000000001_10000001.pdf");
-    if !Path::new(&pdf_path).exists() {
-        eprintln!("SKIP: PDF not found at {pdf_path}");
+    let Some(pdf_path) = sample_pdf() else {
+        eprintln!("SKIP: 未设置 SELLER_LINE_PDF 或文件不存在");
         return;
-    }
+    };
 
     use invoice_reimbursement_lib::pdf::text_extractor::extract_pdf_column_aware;
     let extraction = extract_pdf_column_aware(&pdf_path).expect("extract should succeed");

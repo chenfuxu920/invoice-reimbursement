@@ -15,18 +15,39 @@
 use invoice_reimbursement_lib::models::invoice::InvoiceCategory;
 use invoice_reimbursement_lib::ocr::OcrEngine;
 use invoice_reimbursement_lib::pdf::invoice_pipeline::{parse_invoice_from_pdf, ExtractionConfig};
+use std::path::{Path, PathBuf};
 
-const FIXTURE: &str = "../data/回归样本/20000000000000000016.pdf";
+fn fixture_path() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("FLIGHT_REMARK_FIXTURE") {
+        let path = PathBuf::from(path);
+        return path.exists().then_some(path);
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/回归样本");
+    let mut pdfs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.eq_ignore_ascii_case("pdf"))
+                .unwrap_or(false)
+        })
+        .collect();
+    pdfs.sort();
+    pdfs.into_iter().next()
+}
 
 #[test]
 fn flight_travel_date_from_remark_cn_date() {
-    if !std::path::Path::new(FIXTURE).exists() {
-        eprintln!("跳过：缺少 fixture {FIXTURE}");
+    let Some(fixture) = fixture_path() else {
+        eprintln!("SKIP: 未设置 FLIGHT_REMARK_FIXTURE，且 data/回归样本 下没有 PDF");
         return;
-    }
+    };
+    let fixture = fixture.to_string_lossy().into_owned();
 
     let mut engine = OcrEngine::uninitialized();
-    let inv = parse_invoice_from_pdf(FIXTURE, &mut engine, &ExtractionConfig::default())
+    let inv = parse_invoice_from_pdf(&fixture, &mut engine, &ExtractionConfig::default())
         .expect("川航机票款全电发票解析失败");
 
     assert_eq!(inv.category, InvoiceCategory::Flight, "类别应为 Flight");

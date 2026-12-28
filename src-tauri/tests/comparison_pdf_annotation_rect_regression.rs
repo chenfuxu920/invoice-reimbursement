@@ -5,7 +5,7 @@
 //! 不经过页面 CTM，按原始 /Rect 绘制。保险发票外框是 Square annotation，
 //! 若 /Rect 不变换，外框会错位在导出页角落（内容缩放居中、边框留在原坐标）。
 //!
-//! 本测试用真实保险发票生成对照单 PDF，断言：
+//! 本测试用本地保险发票样例生成对照单 PDF，断言：
 //!   - 输出页 /Annots 的 /Rect 已按矩阵映射（左边界从源坐标放大+平移）
 //!   - /Rect 顺序为 [x0 y0 x1 y1]（x0<y0 段不混序）
 //!   - 输出内容流包含 `cm` 变换矩阵
@@ -17,23 +17,27 @@ use lopdf::Object;
 use std::path::Path;
 
 fn find_insurance_pdf() -> Option<String> {
-    let data_root = r"C:\Projects\invoice-reimbursement\data";
-    let mut stack = vec![Path::new(data_root).to_path_buf()];
-    while let Some(d) = stack.pop() {
-        if let Ok(entries) = std::fs::read_dir(&d) {
-            for e in entries.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    stack.push(p);
-                } else if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                    if name.contains("20260604_225419") && name.ends_with(".pdf") {
-                        return Some(p.to_string_lossy().to_string());
-                    }
-                }
-            }
-        }
+    if let Ok(path) = std::env::var("COMPARISON_INSURANCE_PDF") {
+        let path = std::path::PathBuf::from(path);
+        return path
+            .exists()
+            .then(|| path.to_string_lossy().into_owned());
     }
-    None
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/保险");
+    let mut pdfs: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.eq_ignore_ascii_case("pdf"))
+                .unwrap_or(false)
+        })
+        .collect();
+    pdfs.sort();
+    pdfs.first()
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 fn make_match(pdf: &str) -> MatchResult {
@@ -113,7 +117,7 @@ fn comparison_pdf_transforms_annotation_rect() {
     let pdf = match find_insurance_pdf() {
         Some(p) => p,
         None => {
-            eprintln!("SKIP: 测试 PDF 不存在 (data/保险/20_电子发票_20260604_225419)");
+            eprintln!("SKIP: 未设置 COMPARISON_INSURANCE_PDF，且 data/保险 下没有 PDF");
             return;
         }
     };

@@ -596,21 +596,24 @@ fn find_pdftoppm() -> Option<std::path::PathBuf> {
     }
 
     // 2. 在常见的 Windows 安装路径中搜索
-    let common_paths = [
+    let mut common_paths: Vec<std::path::PathBuf> = vec![
         // WinGet
-        r"C:\Program Files\Poppler\poppler\Library\bin\pdftoppm.exe",
-        // WinGet (user)
-        r"C:\Users\user\AppData\Local\Microsoft\WinGet\Packages\oschwartz10612.Poppler_Microsoft.Winget.Source_8wekyb3d8bbwe\poppler-25.07.0\Library\bin\pdftoppm.exe",
+        r"C:\Program Files\Poppler\poppler\Library\bin\pdftoppm.exe".into(),
         // Chocolatey
-        r"C:\ProgramData\chocolatey\lib\poppler\tools\poppler\Library\bin\pdftoppm.exe",
+        r"C:\ProgramData\chocolatey\lib\poppler\tools\poppler\Library\bin\pdftoppm.exe".into(),
         // msys2
-        r"C:\msys64\mingw64\bin\pdftoppm.exe",
+        r"C:\msys64\mingw64\bin\pdftoppm.exe".into(),
     ];
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        common_paths.push(
+            std::path::Path::new(&local_app_data)
+                .join("Microsoft/WinGet/Packages/oschwartz10612.Poppler_Microsoft.Winget.Source_8wekyb3d8bbwe/poppler-25.07.0/Library/bin/pdftoppm.exe"),
+        );
+    }
 
     for path in &common_paths {
-        let p = std::path::Path::new(path);
-        if p.exists() {
-            return Some(p.to_path_buf());
+        if path.exists() {
+            return Some(path.clone());
         }
     }
 

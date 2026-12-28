@@ -24,10 +24,6 @@ use invoice_reimbursement_lib::pdf::comparison_image_pdf_generator;
 use lopdf::{Dictionary, Object, Stream};
 use std::path::{Path, PathBuf};
 
-const ITINERARY: &str = r"C:\Projects\invoice-reimbursement\data\行程单\滴滴\滴滴出行行程报销单A.pdf";
-const INVOICE: &str =
-    r"C:\Projects\invoice-reimbursement\data\市内交通\滴滴电子发票C.pdf";
-
 /// 已配对的两笔支付单号（28 位微信单号）
 const PAY_ID_1: &str = "4200002000000000000000000001";
 const PAY_ID_3: &str = "4200002000000000000000000003";
@@ -253,14 +249,40 @@ fn write_min_pdf(path: &Path) {
     doc.save(path).unwrap();
 }
 
-fn sample_paths() -> Option<(PathBuf, PathBuf)> {
-    let itin = PathBuf::from(ITINERARY);
-    let inv = PathBuf::from(INVOICE);
-    if itin.exists() && inv.exists() {
-        Some((itin, inv))
-    } else {
-        None
+fn data_dir(relative: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../data")
+        .join(relative)
+}
+
+fn find_pdf(env_key: &str, relative_dir: &str, must_contain: &[&str]) -> Option<PathBuf> {
+    if let Ok(path) = std::env::var(env_key) {
+        let path = PathBuf::from(path);
+        return path.exists().then_some(path);
     }
+    let mut pdfs: Vec<PathBuf> = std::fs::read_dir(data_dir(relative_dir))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.eq_ignore_ascii_case("pdf"))
+                .unwrap_or(false)
+        })
+        .filter(|p| {
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            must_contain.iter().all(|k| name.contains(k))
+        })
+        .collect();
+    pdfs.sort();
+    pdfs.into_iter().next()
+}
+
+fn sample_paths() -> Option<(PathBuf, PathBuf)> {
+    let itin = find_pdf("COMPARISON_ITINERARY_PDF", "行程单/滴滴", &["行程报销单"])?;
+    let inv = find_pdf("COMPARISON_INVOICE_PDF", "市内交通", &["滴滴电子发票"])?;
+    Some((itin, inv))
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -324,7 +346,7 @@ fn payment_marks_sit_on_their_own_itinerary_rows() {
     );
 
     // 3. 标注落在它那条行程行所在的位置（按导出摆放矩阵换算核对）
-    let src = src_box_of(ITINERARY, 0);
+    let src = src_box_of(&itin.to_string_lossy(), 0);
     let mark_x = |id: &str| -> f64 {
         words
             .iter()

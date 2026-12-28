@@ -15,11 +15,40 @@ use invoice_reimbursement_lib::models::invoice::{Invoice, InvoiceCategory, Invoi
 use invoice_reimbursement_lib::models::match_result::{MatchResult, MatchType};
 use invoice_reimbursement_lib::pdf::comparison_image_pdf_generator;
 use lopdf::Object;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-const DZFP: &str = r"C:\Projects\invoice-reimbursement\data\住宿\13_【华住酒店集团】示例酒店发票已开具，感谢您_20260517_223242_dzfp_20000000000000000009_示例采购单位_20260517223239.pdf";
-const DIDI: &str =
-    r"C:\Projects\invoice-reimbursement\data\市内交通\滴滴电子发票A.pdf";
+fn data_dir(relative: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../data")
+        .join(relative)
+}
+
+fn find_pdf(env_key: &str, relative_dir: &str, must_contain: &[&str]) -> Option<String> {
+    if let Ok(path) = std::env::var(env_key) {
+        let path = PathBuf::from(path);
+        return path
+            .exists()
+            .then(|| path.to_string_lossy().into_owned());
+    }
+    let mut pdfs: Vec<PathBuf> = std::fs::read_dir(data_dir(relative_dir))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.eq_ignore_ascii_case("pdf"))
+                .unwrap_or(false)
+        })
+        .filter(|p| {
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            must_contain.iter().all(|k| name.contains(k))
+        })
+        .collect();
+    pdfs.sort();
+    pdfs.first()
+        .map(|p| p.to_string_lossy().into_owned())
+}
 
 fn make_match(pdf: &str, invoice_number: &str, category: InvoiceCategory) -> MatchResult {
     let invoice = Invoice {
@@ -139,13 +168,13 @@ fn q_net_depth(body: &[u8]) -> (i32, i32) {
 fn comparison_pdf_keeps_source_visible_area() {
     let out = std::env::temp_dir().join("regress_clip_didi.pdf");
     let out_s = out.to_string_lossy().to_string();
-    if !Path::new(DIDI).exists() {
-        eprintln!("SKIP: 测试 PDF 不存在: {DIDI}");
+    let Some(didi) = find_pdf("COMPARISON_DIDI_PDF", "市内交通", &["滴滴电子发票"]) else {
+        eprintln!("SKIP: 未设置 COMPARISON_DIDI_PDF，且 data/市内交通 下没有滴滴电子发票 PDF");
         return;
-    }
+    };
     comparison_image_pdf_generator::generate_comparison_image_pdf(
         &[make_match(
-            DIDI,
+            &didi,
             "20000000000000000012",
             InvoiceCategory::CityTransport,
         )],
@@ -196,13 +225,13 @@ fn comparison_pdf_keeps_source_visible_area() {
 fn comparison_pdf_keeps_contents_stream_order() {
     let out = std::env::temp_dir().join("regress_dzfp_order.pdf");
     let out_s = out.to_string_lossy().to_string();
-    if !Path::new(DZFP).exists() {
-        eprintln!("SKIP: 测试 PDF 不存在: {DZFP}");
+    let Some(dzfp) = find_pdf("COMPARISON_DZFP_PDF", "住宿", &["dzfp_"]) else {
+        eprintln!("SKIP: 未设置 COMPARISON_DZFP_PDF，且 data/住宿 下没有 dzfp_ 发票 PDF");
         return;
-    }
+    };
     comparison_image_pdf_generator::generate_comparison_image_pdf(
         &[make_match(
-            DZFP,
+            &dzfp,
             "20000000000000000009",
             InvoiceCategory::Hotel,
         )],

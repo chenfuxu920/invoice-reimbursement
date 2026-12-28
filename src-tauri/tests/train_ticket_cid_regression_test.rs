@@ -1,7 +1,7 @@
 #![cfg(feature = "pdfplumber")]
 //! 火车票 CID 提取回归测试
 //!
-//! 验证 `data/火车票/20000000000000000001.pdf` 的 CID 文字提取不再产生韩文乱码。
+//! 验证 `data/火车票/` 下火车票 PDF 的 CID 文字提取不再产生韩文乱码。
 //!
 //! 背景：火车票 PDF 用 `GBK-EUC-H` 编码 Type0 CID 字体且无 `/ToUnicode`。
 //! 修复前 `show_string_cid` 把 GBK 双字节当 2-byte CID，`char::from_u32(0xB9FA)`
@@ -9,22 +9,36 @@
 //! 修复（pdfplumber fork 24ffb68）用 encoding_rs 解码 GBK 字节为 Unicode 码点。
 
 use invoice_reimbursement_lib::pdf::text_extractor::extract_pdf_column_aware;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-const DATA_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
-
-fn data_path(relative: &str) -> String {
-    let normalized = relative.replace('/', "\\");
-    format!("{DATA_DIR}\\{normalized}")
+fn find_train_ticket_pdf() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("TRAIN_TICKET_PDF") {
+        let path = PathBuf::from(path);
+        return path.exists().then_some(path);
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/火车票");
+    let mut pdfs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.eq_ignore_ascii_case("pdf"))
+                .unwrap_or(false)
+        })
+        .collect();
+    pdfs.sort();
+    pdfs.into_iter().next()
 }
 
 #[test]
 fn train_ticket_cid_dump() {
-    let pdf_path = data_path("火车票/20000000000000000001.pdf");
-    if !Path::new(&pdf_path).exists() {
-        eprintln!("SKIP: PDF not found at {pdf_path}");
+    let Some(pdf_path) = find_train_ticket_pdf() else {
+        eprintln!("SKIP: 未设置 TRAIN_TICKET_PDF，且 data/火车票 下没有 PDF");
         return;
-    }
+    };
+    let pdf_path = pdf_path.to_string_lossy().into_owned();
 
     println!("\n========== 火车票 CID 诊断 ==========");
     println!("文件: {pdf_path}");

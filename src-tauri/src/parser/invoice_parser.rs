@@ -3115,7 +3115,7 @@ mod tests {
             extract_item_quantity("*住宿服务*住宿费 天 7 340.70 2384.95"),
             Some(7)
         );
-        // 景澜美居：税法编码 *生产生活服务*（非 *住宿服务*）
+        // 示例酒店：税法编码 *生产生活服务*（非 *住宿服务*）
         assert_eq!(
             extract_item_quantity("*生产生活服务*住宿费 天 7 340.707547169811 2384.95 6% 143.10"),
             Some(7)
@@ -3632,7 +3632,7 @@ mod tests {
 
     #[test]
     fn test_parse_invoice_text_jinglan_meiju_production_life_service() {
-        // 模拟景澜美居发票（税码 *生产生活服务*，备注行含冒号）
+        // 模拟示例酒店发票（税码 *生产生活服务*，备注行含冒号）
         // 验证 split_into_regions 能正确捕获 备注区域（即使备注行含冒号）
         // 验证 extract_item_quantity 能匹配 *生产生活服务* 税码
         let texts = vec![
@@ -3654,12 +3654,12 @@ mod tests {
         let inv = result.unwrap();
         assert_eq!(inv.category, InvoiceCategory::Hotel, "应分类为酒店");
         let hd = inv.hotel_detail.expect("should have hotel_detail");
-        assert_eq!(hd.nights, 7, "景澜美居5-29至6-5应=7晚，实际: {}", hd.nights);
+        assert_eq!(hd.nights, 7, "示例酒店5-29至6-5应=7晚，实际: {}", hd.nights);
     }
 
     #[test]
     fn test_parse_invoice_text_jinglan_24_ru_li_date() {
-        // 模拟景澜美居发票 #24：入离日期（非订单日期）+ 备注多行含销售方地址
+        // 模拟示例酒店发票 #24：入离日期（非订单日期）+ 备注多行含销售方地址
         // 验证 split_into_regions 不会被 "销售方地址" 切出备注区域
         let texts = vec![
             OcrTextItem {
