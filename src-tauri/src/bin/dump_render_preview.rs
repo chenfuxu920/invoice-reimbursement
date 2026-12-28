@@ -8,7 +8,7 @@ fn main() {
     let dpi: u32 = args.get(2).map(|s| s.parse().unwrap_or(150)).unwrap_or(150);
     let out_dir = std::env::var("PREVIEW_OUT_DIR")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("invoice_preview"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("invoice_preview"))
         .to_string_lossy()
         .into_owned();
 
